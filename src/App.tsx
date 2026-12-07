@@ -136,7 +136,7 @@ export default function App({ api, configured }: { api: Api; configured: boolean
     const matchesStatus = status === 'all' || (status === 'outstanding' && balance(property) > 0) || (status === 'paid' && balance(property) <= 0) || (status === 'unverified' && property.payments.some(payment => hasPayment(payment) && !payment.verifiedByDaisy));
     return matchesSearch && matchesManager && matchesStatus;
   });
-  const followUpProperties=filtered.filter(p=>followUpFilter==='all'||(p.followUp?.status??'not_contacted')===followUpFilter);
+  const followUpProperties=filtered.filter(p=>balance(p)>0&&(followUpFilter==='all'||(p.followUp?.status??'not_contacted')===followUpFilter));
   const paymentRows=reconciliationRows(filtered,systemFilter,daisyFilter);
   const total = properties.reduce((sum, property) => sum + property.totalCents, 0);
   const received = properties.reduce((sum, property) => sum + collected(property), 0);

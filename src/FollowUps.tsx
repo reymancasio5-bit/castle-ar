@@ -90,7 +90,7 @@ export default function FollowUps({properties,managers,revision,onSave,onOpen,on
     {active && <div className="fu-edit-footer">{error && <p className="fu-error" role="alert">{error}</p>}{processing && <p role="status" className="fu-processing">Preparing screenshot previews…</p>}<span className="fu-draft-hint">{dirty?"Unsaved Changes":'Update the status, notes, or account manager.'}</span><div><button type="button" className="button secondary" disabled={saving||processing} onClick={cancel}>Cancel</button><button type="button" className="button primary" disabled={!dirty||saving||processing} onClick={()=>void save()}>{saving?'Saving…':"Save Follow-Up"}</button></div></div>}
    </article>;
   })}</div>
-  {!visible.length && <div className="fu-empty"><MessageSquare size={26}/><h3>No follow-ups in this view</h3><p>{properties.length?'Choose another status to see more properties.':'Properties will appear here once they are added to this month.'}</p></div>}
+  {!visible.length && <div className="fu-empty"><MessageSquare size={26}/><h3>No Follow-Ups In This View</h3><p>Only properties with an outstanding balance appear here. Try adjusting your filters if a property is missing.</p></div>}
  </section>;
 }
 
