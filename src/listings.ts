@@ -4,9 +4,13 @@ import {ownerKey} from './owners.ts';
 export const listingOwners=(snapshot:Snapshot,name:string)=>(snapshot.owners??[]).filter(o=>o.propertyNames.some(n=>ownerKey(n)===ownerKey(name)));
 export function listingCatalog(snapshot:Snapshot):Listing[]{
  const catalog=new Map((snapshot.listings??[]).map(l=>[ownerKey(l.name),l]));
- for(const month of snapshot.months)for(const p of month.properties){
+ for(const month of [...snapshot.months].sort((a,b)=>b.month.localeCompare(a.month)))for(const p of month.properties){
   const key=ownerKey(p.name);
-  if(!p.bundleOnly&&!catalog.has(key))catalog.set(key,{id:'existing:'+key,name:p.name,managerId:p.managerId??''});
+  if(p.bundleOnly)continue;
+  const existing=catalog.get(key);
+  const managerId=p.managerId||snapshot.managers?.find(m=>ownerKey(m.name)===ownerKey(p.manager))?.id||'';
+  if(!existing)catalog.set(key,{id:'existing:'+key,name:p.name,managerId});
+  else if(!existing.managerId&&managerId)catalog.set(key,{...existing,managerId});
  }
  return [...catalog.values()].sort((a,b)=>a.name.localeCompare(b.name));
 }

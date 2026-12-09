@@ -25,7 +25,15 @@ Without an Apps Script URL, the app opens a clearly labeled preview based on the
 4. Select **Deploy → New deployment → Web app**. Set **Execute as: Me** and **Who has access: Anyone**. Authorize the requested spreadsheet access as the spreadsheet owner. Some Workspace administrators restrict public deployments.
 5. Copy the deployment URL ending in `/exec`, not the editor URL or `/dev` URL.
 6. Put it in `public/config.js` as `appsScriptUrl`, commit, and publish. This config connects every visitor to the same sheet and takes priority over previously saved browser connection URLs. After a deployment URL update, press Ctrl+F5 to reload the published configuration; no local-storage cleanup is needed. Saved browser URLs are used only when the published URL is empty. Connection configuration is managed by the workspace administrator; the team menu contains personal preferences.
-7. Verify the live app loads three November 2026 properties and the original totals. For a write test, use a new test property or an agreed disposable cell, then confirm it from a second browser. This project has not modified source data during development.
+7. Verify the live app loads the expected monthly tabs, property counts, and totals from your spreadsheet. For a write test, use a new test property or an agreed disposable cell, then confirm it from a second browser.
+
+Monthly tabs use a month name and four-digit year, such as `January 2027` or `Jan, 2027`. Create each future monthly tab using the existing sheet layout; no code change is needed for a new reporting year. The app does not create missing month tabs automatically.
+
+Platform bank imports search all loaded months. Matches and individual payout choices include their reporting month. Equal amounts for the same property in different months remain separate choices requiring review; selecting one never applies the receipt to every matching month. Receipt allocation limits and duplicate-reference checks apply across the entire workbook.
+
+Add Property suggests existing property names and fills their saved account manager. A registered listing assignment takes precedence; otherwise the latest nonempty monthly assignment is used regardless of tab order. The assignment can be changed before saving, persists with the monthly record, and appears in Account Managers and Listings. Inactive managers still require an active replacement for new records.
+
+Google Sheets requests allow 60 seconds for a response. A temporary timeout or network failure while checking a save resumes polling the same request without submitting the write again. Only an acknowledged result counts as saved. If confirmation cannot be obtained within the bounded polling window, refresh and check the sheet before retrying; a timeout does not establish that deployment access is incorrect.
 
 This is deliberately a no-login app: anyone with access to the Apps Script endpoint can read and edit the records. The frontend contains no Google credentials. The public endpoint URL is not a password. No authentication layer is implemented because the user explicitly requested none.
 

@@ -3,7 +3,7 @@ import type {BankReceipt,Change,Month,OwnerTransfer,Payment,ReceiptAllocation,Re
 import {payoutAccount,receiptKey,sameBankReference,snapshotAccountDirectory,validSourceAccount} from './bank-account.ts';
 
 export type ReconcileChange=Extract<Change,{kind:'reconcileBank'}>;
-type Payout={property:string;payment:Payment};
+type Payout={property:string;payment:Payment;monthId:string;monthLabel:string};
 type Candidate={id:string;label:string;payments:Payout[]};
 interface Options { receipts?:BankReceipt[]; months?:Month[]; selections?:Record<string,string>; ownerTransfers?:OwnerTransfer[] }
 type ReviewRow={deposit:BankDeposit;selectablePayments:Payout[];payments:Payout[];status:string;selectionKey:string;candidates:Candidate[]};
@@ -15,7 +15,7 @@ const positive=(value:number|null):value is number=>Number.isSafeInteger(value)&
 const total=(rows:Payout[])=>rows.reduce((sum,r)=>sum+(r.payment.amountCents??0),0);
 function candidate(payments:Payout[]):Candidate{
  const id=JSON.stringify(payments.map(row=>row.payment.id));
- const names=[...new Set(payments.map(row=>row.property))].join(', ');
+ const names=[...new Set(payments.map(row=>row.property+" ("+row.monthLabel+")"))].join(', ');
  const dates=[...new Set(payments.map(row=>row.payment.payoutDate).filter(Boolean))].join(', ');
  return {id,label:[names,dates,(total(payments)/100).toFixed(2),payments.map(row=>row.payment.id).join(', ')].filter(Boolean).join(' · '),payments};
 }
@@ -29,8 +29,8 @@ function manualGroup(value:string,available:Map<string,Payout>):Candidate|undefi
 }
 function candidatesFor(rows:Payout[],amount:number,competing:boolean):Candidate[]{
  const payoutDates=new Set(rows.map(r=>r.payment.payoutDate).filter(Boolean));
- if(!competing&&payoutDates.size<=1&&total(rows)<=amount)return [candidate(rows)];
- const dates=new Map<string,Payout[]>();for(const row of rows)group(dates,row.payment.payoutDate,row);
+ if(new Set(rows.map(r=>r.monthId)).size===1&&!competing&&payoutDates.size<=1&&total(rows)<=amount)return [candidate(rows)];
+ const dates=new Map<string,Payout[]>();for(const row of rows)group(dates,JSON.stringify([row.monthId,row.payment.payoutDate]),row);
  const result:Candidate[]=[];
  for(const items of dates.values()){
   if(total(items)<=amount)result.push(candidate(items));
@@ -54,8 +54,8 @@ export function matchStatement(deposits:BankDeposit[],month:Month,options:Option
   const bank=payoutAccount(payment.bankDetails),slot=allocationKey({monthId:m.id,propertyName:p.name,bundleOnly:!!p.bundleOnly,paymentIndex:i});
   slots.set(payment.id,slot);directory.observe(bank.suffix,bank.identity,bank.currency);
   if(payment.receivedBy==='owner'||payment.type==='Owner')return;
-  const row={property:p.name,payment},key=bundleKey(bank.suffix,payment.bundleCents,payment.type);
-  if(m.id===month.id)group(bundles,key,row);
+  const row={property:p.name,payment,monthId:m.id,monthLabel:m.label},key=bundleKey(bank.suffix,payment.bundleCents,payment.type);
+  group(bundles,key,row);
   if(payment.verifiedBySystem&&payment.bankDate&&!used.has(slot))group(legacy,JSON.stringify([key,payment.bankDate]),row);
  });
  for(const d of deposits){
@@ -92,7 +92,7 @@ export function matchStatement(deposits:BankDeposit[],month:Month,options:Option
    choices={available,candidates,byId:new Map(available.map(row=>[row.payment.id,row]))};
    choicesByBundle.set(scope,choices);
   }
-  if(!choices.available.length)return status(existing?'Already recorded for this receipt':'No matching unallocated bundle in this month');
+  if(!choices.available.length)return status(existing?'Already recorded for this receipt':'No matching unallocated bundle in the loaded months');
   const remaining=amountCents-(existing?.allocations.reduce((n,a)=>n+a.amountCents,0)??0);
   if(!remaining)return status('Receipt fully allocated');
   row.candidates=choices.candidates;

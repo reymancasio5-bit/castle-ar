@@ -15,9 +15,9 @@ function jsonp(endpoint:string, params:Record<string,string>):Promise<Reply> {
   const script=document.createElement('script');
   const globals=window as unknown as Record<string,unknown>;
   const cleanup=()=>{clearTimeout(timer);script.remove();delete globals[callback]};
-  const timer=setTimeout(()=>{cleanup();reject(new Error('Google Sheets did not respond. Check the deployment URL and that access is set to Anyone.'));},20000);
+  const timer=setTimeout(()=>{cleanup();reject(Object.assign(new Error('Google Sheets is taking longer than expected to respond.'),{code:'TRANSPORT_TIMEOUT'}));},60000);
   globals[callback]=(reply:Reply)=>{cleanup();resolve(reply)};
-  script.onerror=()=>{cleanup();reject(new Error('Unable to reach Apps Script. Check your connection and deployment access.'))};
+  script.onerror=()=>{cleanup();reject(Object.assign(new Error('Unable to reach Apps Script. Check your connection and deployment access.'),{code:'TRANSPORT_NETWORK'}))};
   const url=new URL(endpoint); Object.entries({...params,callback,_:String(Date.now())}).forEach(([k,v])=>url.searchParams.set(k,v));
   script.src=url.href;document.head.appendChild(script);
  });
@@ -62,9 +62,15 @@ export function createApi(input:string, transport?:Transport) {
    update({label:'Sending Data · Waiting For Server'});
    const requestId=crypto.randomUUID();const cleanup=io.post({requestId,revision,changes});
    try {
-    for(let attempt=0;attempt<30;attempt++) {
+    const deadline=Date.now()+7*60*1000;
+    for(let attempt=0;attempt<180&&Date.now()<deadline;attempt++) {
      await io.pause(attempt===0?700:1500);
-     const reply=await io.get({action:'status',requestId});
+     let reply:Reply;
+     try {reply=await io.get({action:'status',requestId});}
+     catch(error){
+      if(!['TRANSPORT_TIMEOUT','TRANSPORT_NETWORK'].includes((error as {code?:string})?.code??''))throw error;
+      update({label:'Waiting For Save Confirmation'});continue;
+     }
      if(reply.pending&&reply.saveProgress)update(reply.saveProgress);
      if(!reply.pending){const snapshot=checked(reply);update({label:'Save Confirmed',completed:3,total:3,unit:'steps'});return snapshot;}
     }

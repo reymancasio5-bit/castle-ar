@@ -5,6 +5,25 @@ import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 import {ownerReceiptNote} from '../src/owners.ts';
 
+test('all monthly tabs parse across year rollovers and future centuries',()=>{
+ const app=harness();
+ const names=['January','February','March','April','May','June','July','August','September','October','November','December'];
+ for(const year of [2026,2027,2030,2099,2100,2400])for(const [index,name] of names.entries()){
+  app.sheet.getName=()=>`${name} ${year}`;
+  const result=app.read();assert.equal(result.ok,true,result.error?.message);
+  assert.equal(result.snapshot.months[0].month,`${year}-${String(index+1).padStart(2,'0')}`);
+ }
+});
+
+test('added monthly properties retain manager assignments after reload and appear in the catalog',()=>{
+ const app=harness(),before=app.read().snapshot,manager=before.managers[0];
+ const result=app.post({requestId:'future-property-save',revision:before.revision,changes:[{kind:'addProperty',monthId:'0',name:'Future Property',manager:manager.name,totalCents:10000}]});
+ assert.equal(result.ok,true,result.error?.message);
+ const reloaded=app.read().snapshot;
+ assert.equal(reloaded.months[0].properties.find((p:any)=>p.name==='Future Property').managerId,manager.id);
+ assert.equal(app.context.castleListingCatalog(reloaded).find((p:any)=>p.name==='Future Property').managerId,manager.id);
+});
+
 test('listing catalog persists independently and assignments preserve monthly amounts',()=>{
  const app=harness(),before=app.read().snapshot;
  const listing={id:'listing-new',name:'Future House',managerId:before.managers[0].id};

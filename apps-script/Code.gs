@@ -10,7 +10,7 @@ var CASTLE_REQUEST_PREFIX = 'castle_request_';
 var CASTLE_LISTING_TABLES = {listings:{title:'Listings',fields:['id','name','managerId']}};
 function castleListingCatalog(snapshot){
  var catalog=new Map();(snapshot.listings||[]).forEach(function(l){catalog.set(castleManagerName(l.name),l);});
- snapshot.months.forEach(function(m){m.properties.forEach(function(p){var key=castleManagerName(p.name);if(!p.bundleOnly&&!catalog.has(key))catalog.set(key,{id:'existing:'+key,name:p.name,managerId:p.managerId||''});});});
+ snapshot.months.slice().sort(function(a,b){return b.month.localeCompare(a.month);}).forEach(function(m){m.properties.forEach(function(p){var key=castleManagerName(p.name);if(p.bundleOnly)return;var existing=catalog.get(key);if(!existing)catalog.set(key,{id:'existing:'+key,name:p.name,managerId:p.managerId||''});else if(!existing.managerId&&p.managerId)catalog.set(key,Object.assign({},existing,{managerId:p.managerId}));});});
  return Array.from(catalog.values());
 }
 function castleReadListings(book,source,managers){
@@ -942,7 +942,7 @@ function castleHeader(row) {
 }
 
 function castleMonth(label) {
-  var match = /^(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?),?\s+(20\d{2})$/i.exec(label.trim());
+  var match = /^(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?),?\s+([1-9]\d{3})$/i.exec(label.trim());
   if (!match) return null;
   var index = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(match[1].slice(0, 3).toLowerCase()) + 1;
   return match[2] + '-' + String(index).padStart(2, '0');
