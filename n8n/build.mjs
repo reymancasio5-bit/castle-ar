@@ -1,10 +1,27 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { rolldown } from 'rolldown';
 import { assistantSource } from './assistant-source.mjs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 const gs = read('../apps-script/Code.gs');
+// Bundle SHA-256 during export so self-hosted n8n can use its default
+// module restrictions. Revisions, record IDs and save receipts must be
+// byte-compatible with the original UTF-8 SHA-256 hashes.
+async function bundledHash() {
+  const bundle = await rolldown({
+    input: fileURLToPath(new URL('lib/hash.js', import.meta.url)), platform: 'browser'
+  });
+  try {
+    const { output } = await bundle.generate({
+      format: 'iife', name: 'castleHash', exports: 'default', minify: true
+    });
+    const license = read('../node_modules/@noble/hashes/LICENSE');
+    return '/* @noble/hashes\n' + license + '*/\n' + output[0].code;
+  } finally { await bundle.close(); }
+}
+const hashSource = await bundledHash();
 const spreadsheetId = gs.match(/var CASTLE_SPREADSHEET_ID = '([\w-]+)'/)[1];
 
 // Reuse the same pure business rules and request builders for both deployments.
@@ -35,8 +52,7 @@ function rules(maintenance = false) {
     throw new Error('An Apps Script service dependency was added to the shared rules.');
   }
   return [
-    "const { createHash } = require('crypto');",
-    "function castleHash(value) { return createHash('sha256').update(value).digest('hex'); }",
+    hashSource,
     "const CASTLE_SPREADSHEET_ID = $('Castle Settings').first(0, 0).json.spreadsheetId;",
     'let workbook;',
     read('lib/sheets.js'), source

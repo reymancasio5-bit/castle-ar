@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 import { workflows } from '../n8n/build.mjs';
 import { createApi, validateEndpoint } from '../src/api.ts';
 import { balance, systemStatus } from '../src/domain.ts';
@@ -11,6 +11,9 @@ const generated = workflows();
 const main = generated['castle-monthly-ar.json'];
 const maintenance = generated['castle-sheet-maintenance.json'];
 const url = 'https://automation.example.com/webhook/castle-monthly-ar';
+// Mirror the self-hosted runner's hardened prototype APIs as well as
+// its default empty allowlist for Node.js modules.
+const runnerPrelude='Object.getPrototypeOf=Reflect.getPrototypeOf=()=>({});\n';
 function cell(value:any) {
   const key = typeof value === 'number' ? 'numberValue' : typeof value === 'boolean' ? 'boolValue' : 'stringValue';
   return {effectiveValue:{[key]:value}};
@@ -36,12 +39,13 @@ function session(flow:any=main) {
     const code = node.parameters.jsCode;
     const results = history[name]??=[];
     const context = {
-      require:createRequire(import.meta.url), $execution:{mode}, $runIndex:results.length,
+      require:(name:string)=>{throw new Error("Module '"+name+"' is disallowed");},
+      TextEncoder, $execution:{mode}, $runIndex:results.length,
       $prevNode:{name:mode==='manual'?'Format Monthly Sheets':'Check A2 Selectors'},
       $input:{first:()=>({json:input})},
       $:(label:string)=>({first:(_output=0,index=0)=>({json:history[label][index]})})
     };
-    const output = vm.runInNewContext('(function(){\n'+code+'\n})()',context);
+    const output = vm.runInNewContext(runnerPrelude+'(function(){\n'+code+'\n})()',context);
     const value=output.length?JSON.parse(JSON.stringify(output[0].json)):null;
     results.push(value);
     return value;
@@ -85,6 +89,26 @@ function apply(grid:any,plan:any) {
   }
 }
 
+test('the site uses the persistent production route for repeated webhook calls',()=>{
+  const window:any={};
+  vm.runInNewContext(readFileSync(new URL('../public/config.js',import.meta.url),'utf8'), {window});
+  const endpoint=window.CASTLE_CONFIG.n8nWebhookUrl;
+  if(!endpoint)return; // The legacy configuration has no n8n destination.
+  const trigger=main.nodes.find((node:any)=>node.type==='n8n-nodes-base.webhook');
+  assert.ok(new URL(validateEndpoint(endpoint)).pathname.endsWith('/webhook/'+trigger.parameters.path));
+});
+test('both workflows preserve SHA-256 revisions without enabling modules on the task runner',()=>{
+  for(const flow of [main,maintenance]){
+    const source=flow.nodes.find((node:any)=>['Castle Engine','Plan Maintenance'].includes(node.name)).parameters.jsCode;
+    const digest=vm.runInNewContext(runnerPrelude+'(function(){\n'+source.slice(0,source.indexOf('let workbook;'))+'\nreturn castleHash;})()',{
+      TextEncoder, $:()=>({first:()=>({json:{spreadsheetId:'example'}})}),
+      require:(name:string)=>{throw new Error("Module '"+name+"' is disallowed");}
+    });
+    for(const value of ['', 'abc', '75 rue d’Été 🏠', 'X'.repeat(55), 'Y'.repeat(56), 'Z'.repeat(64), '東京'.repeat(50000)]){
+      assert.equal(digest(value),createHash('sha256').update(value).digest('hex'));
+    }
+  }
+});
 test('the importable workflows are current and all exported Code nodes compile',()=>{
   for(const [file,flow] of Object.entries(generated)) {
     const source=readFileSync(new URL('../n8n/'+file,import.meta.url),'utf8');
