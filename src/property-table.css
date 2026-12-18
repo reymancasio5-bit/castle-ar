@@ -1,4 +1,40 @@
-/* Size the same table to its panel, rather than wrapping financial labels. */
+/* Keep financial labels on one line. */
+/* Credits stay with the overpaid property. They never offset another row. */
+.metrics.with-credits { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: clamp(10px, 1.1vw, 18px); }
+.metrics.with-credits .metric-card { padding: clamp(13px, 1.2vw, 21px); }
+.metrics.with-credits .metric-value { font-size: clamp(22px, 1.95vw, 32px); }
+.metrics.with-credits .metric-header { min-height: 32px; gap: 6px; }
+.metrics.with-credits .credit .metric-icon,
+.payment-status .status-badge.overpaid,
+.mobile-status .status-badge.overpaid { background: #eeedfb; color: #53439a; }
+.metrics.with-credits .credit .metric-value,
+.property-table .credit-value, .drawer-summary .credit-value,
+.mobile-status .credit-value, .am-balance strong.credit-value { color: #53439a; font-variant-numeric: tabular-nums; }
+.payment-status .credit-value { display: block; margin-top: 4px; font-size: .96em; }
+.mobile-status { display: inline-flex; gap: 9px; align-items: center; }
+.drawer-summary > .drawer-credit {
+  grid-column: 1 / -1; flex-direction: row; justify-content: space-between; align-items: center;
+  padding-top: 14px; border-top: 1px solid #dfe4db;
+}
+.progress-donut.precise strong { font-size: 28px; letter-spacing: -1px; }
+@media (min-width: 1151px) and (max-width: 1340px) {
+  .metrics.with-credits .metric-header { font-size: 11px; }
+  .metrics.with-credits .metric-mini-bar { display: none; }
+}
+@media (max-width: 1150px) {
+  .metrics.with-credits { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .metrics.with-credits .metric-card:last-child { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px 18px; flex-wrap: wrap; }
+  .metrics.with-credits .metric-card:last-child .metric-header { flex-direction: row-reverse; align-items: center; }
+  .metrics.with-credits .metric-card:last-child :is(.metric-value, .metric-detail) { margin-top: 0; }
+}
+@media (max-width: 560px) {
+  .progress-donut.precise strong { font-size: 21px; }
+  .progress-donut.precise strong span { font-size: 14px; }
+  .metrics.with-credits .metric-header { align-items: center; }
+  .metrics.with-credits .metric-value { font-size: clamp(18px, 5.6vw, 26px); }
+  .metrics.with-credits .metric-card:last-child .metric-value { margin-left: auto; }
+}
+
 .records-panel { container-type: inline-size; container-name: records; }
 .records-panel .property-table-wrap { display: block; }
 .records-panel .property-mobile-list { display: none; }

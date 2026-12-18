@@ -2,7 +2,7 @@
 import {FileText,Upload,CheckCircle2} from 'lucide-react';
 import type {Change,Month,Snapshot,OwnerTransfer} from './types';
 import {matchStatement,parseStatement,type BankDeposit,type BankImportExclusion,type BankImportResult} from './bank-statement';
-import {balance} from './domain';
+import {netBalance} from './domain';
 import {matchOwnerDeposits,applyOwnerChange,ownerDepositSkipped,ownerBankNames} from './owners';
 import OwnerPaymentReview,{allocationDraft,parseAllocations} from './OwnerPaymentReview';
 import {BankImportReviewRequired,prepareFreshBankImport,remapBankAllocationDrafts} from './import-save.ts';
@@ -70,7 +70,7 @@ export default function BankStatementImport({month:initialMonth,onClose,onApply,
     notes[index]=working.ownerTransfers?.find(t=>sameBankReference(t,row.deposit))?.note??'';
    }catch(error){errors[index]=error instanceof Error?error.message:'Review this payment.';}
   });
-  return {changes,errors,notes,balancePreview:working&&Object.keys(errors).length===0?Object.fromEntries(working.months.flatMap(m=>m.properties.map(p=>[p.id,balance(p)]))):null};
+  return {changes,errors,notes,balancePreview:working&&Object.keys(errors).length===0?Object.fromEntries(working.months.flatMap(m=>m.properties.map(p=>[p.id,netBalance(p)]))):null};
  },[ownerRows,allocations,skipped,snapshot,month.id]);
  const changes=[...result.changes,...ownerReview.changes];
  const missingPdfDetails=pdfSources.some(row=>row.needsCurrency&&!sourceDetails[row.source]?.currency||row.needsAccount&&[...pdfResult.deposits,...(pdfResult.excluded??[])].filter(item=>item.source===row.source).some(item=>{const account=sourceDetails[row.source]?.account??'',identity=account.replace(/\D/g,'');return !/^\d[\d -]*$/.test(account)||!/^\d{4,34}$/.test(identity)||!!item.account&&!identity.endsWith(item.account);}));

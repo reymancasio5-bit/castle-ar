@@ -89,6 +89,10 @@ test('owner allocations require another review when the owner or any mapped bala
  assert.throws(()=>prepareFreshBankImport(original,[change],latest),BankImportReviewRequired);
  latest=fresh();latest.months[0].properties.push({...house,name:'Unrelated'});
  assert.deepEqual(prepareFreshBankImport(original,[change],latest),[change]);
+ // A change to a different mapped property's credit still invalidates a reviewed allocation.
+ original.months[0].properties.push({...house,payments:[{id:'m:i',type:'Owner',amountCents:10500,bundleCents:10500,payoutDate:'',bankDate:'',bankCents:null,verifiedByDaisy:false}]});
+ latest=fresh();latest.months[0].properties[1].payments[0].amountCents=10600;
+ assert.throws(()=>prepareFreshBankImport(original,[change],latest),BankImportReviewRequired);
 });
 
 test('partial owner saves resume safely and recognize an already applied operation before balance checks',()=>{

@@ -99,10 +99,31 @@ test('report output format is distinct from attached source file format',()=>{
 });
 
 
+test('assistant sums outstanding and overpaid by property even when aggregate receipts exceed expectations',()=>{
+ const e=engine(),snapshot=e.ctx.castleRead().snapshot;
+ snapshot.months[0].properties.push({
+  id:'credit',name:'Lakeview',manager:'Team B',totalCents:2000,payToLandlordCents:300,
+  payments:[{amountCents:10000,bundleCents:23000},{amountCents:700,receivedBy:'owner'}]
+ });
+ const {summary,records}=e.ctx.castleAiQuery(snapshot,{scope:'properties',monthId:'m'});
+ assert.equal(summary.expectedCents,12000);
+ assert.equal(summary.receivedCents,13500);
+ assert.equal(summary.outstandingCents,6500);
+ assert.equal(summary.overpaidCents,8000);
+ assert.equal(records[0].outstandingCents,6500);
+ assert.equal(records[0].overpaidCents,0);
+ assert.equal(records[1].outstandingCents,0);
+ assert.equal(records[1].overpaidCents,8000);
+ const filtered=e.ctx.castleAiQuery(snapshot,{scope:'properties',monthId:'m',search:'Team B'});
+ assert.equal(filtered.summary.outstandingCents,0);
+ assert.equal(filtered.summary.overpaidCents,8000);
+});
+
 test('assistant separates bundle payments from AR totals and balances',()=>{
  const e=engine(),snapshot=e.ctx.castleRead().snapshot;
  snapshot.months[0].properties.push({id:'bundle',name:'Direct Airbnb',manager:'Team A',bundleOnly:true,totalCents:0,payments:[{id:'bpay',amountCents:50000,bankCents:50000,verifiedBySystem:true}]});
  const result=e.ctx.castleAiQuery(snapshot,{scope:'payments',monthId:'m'});
  assert.equal(result.summary.outstandingCents,6500);
- const property=result.records.find((r:any)=>r.id==='bundle');assert.equal(property.outstandingCents,null);assert.equal(property.bundleOnly,true);
+ assert.equal(result.summary.overpaidCents,0);
+ const property=result.records.find((r:any)=>r.id==='bundle');assert.equal(property.outstandingCents,null);assert.equal(property.overpaidCents,null);assert.equal(property.bundleOnly,true);
 });

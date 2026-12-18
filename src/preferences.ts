@@ -1,5 +1,5 @@
 export type View = 'overview' | 'properties' | 'reconciliation' | 'bundles' | 'managers' | 'owners' | 'listings';
-export type StatusFilter = 'all' | 'outstanding' | 'paid' | 'unverified';
+export type StatusFilter = 'all' | 'outstanding' | 'paid' | 'overpaid' | 'unverified';
 
 export interface Preferences {
   defaultView: View;
@@ -32,7 +32,7 @@ export function normalizePreferences(value: unknown): Preferences {
     defaultManager: typeof source.defaultManager === 'string' && source.defaultManager.trim()
       ? source.defaultManager.trim()
       : DEFAULT_PREFERENCES.defaultManager,
-    defaultStatus: validChoice(source.defaultStatus, ['all', 'outstanding', 'paid', 'unverified'], DEFAULT_PREFERENCES.defaultStatus),
+    defaultStatus: validChoice(source.defaultStatus, ['all', 'outstanding', 'paid', 'overpaid', 'unverified'], DEFAULT_PREFERENCES.defaultStatus),
     density: validChoice(source.density, ['comfortable', 'compact'], DEFAULT_PREFERENCES.density),
     dateFormat: validChoice(source.dateFormat, ['friendly', 'day-first', 'iso'], DEFAULT_PREFERENCES.dateFormat),
   };

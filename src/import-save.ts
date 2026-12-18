@@ -1,7 +1,7 @@
 import {buildBulkImportPreview,type BulkImportEntry} from './bulk-import.ts';
 import {normalizePropertyName} from './import.ts';
 import {isAirbnbSheet} from './property-import.ts';
-import {balance,parseMoney} from './domain.ts';
+import {netBalance,parseMoney} from './domain.ts';
 import type {Change,Month,Payment,Property,Snapshot} from './types.ts';
 import {ownerBankNames,ownerKey,ownerTransferAllocated,ownerTransferOperationApplied} from './owners.ts';
 import {compatibleAccountIdentity,payoutAccount,sameBankReference,snapshotAccountDirectory,validSourceAccount} from './bank-account.ts';
@@ -80,7 +80,7 @@ function ownerAllocationContext(snapshot:Snapshot,ownerId:string):string{
  if(!owner)return '';
  const mapped=new Set(owner.propertyNames.map(ownerKey));
  const balances=snapshot.months.flatMap(m=>m.properties.filter(p=>!p.bundleOnly&&mapped.has(ownerKey(p.name)))
-  .map(p=>JSON.stringify([m.id,m.month,ownerKey(p.name),balance(p)]))).sort();
+  .map(p=>JSON.stringify([m.id,m.month,ownerKey(p.name),netBalance(p)]))).sort();
  return JSON.stringify([owner.active,ownerBankNames(owner.bankName).map(ownerKey).sort(),[...mapped].sort(),balances]);
 }
 export function prepareFreshBankImport(original:Snapshot,changes:Change[],latest:Snapshot):Change[]{

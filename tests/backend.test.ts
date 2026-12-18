@@ -88,6 +88,26 @@ test('owner-received payouts persist as reference amounts and are excluded from 
  assert.equal(rejected.ok,false);
 });
 
+test('AR formulas stop at zero after overpayments on new and existing properties',()=>{
+ const app=harness(),before=app.read().snapshot;
+ const saved=app.post({requestId:'credit-new-property',revision:before.revision,changes:[
+  {kind:'addProperty',monthId:'0',name:'Credit House',manager:'TeamB',totalCents:1200,initialPayments:[
+   {index:0,amountCents:9999,receivedBy:'owner'},{index:1,amountCents:1300}
+  ]}
+ ]});
+ assert.equal(saved.ok,true,saved.error?.message);
+ const property=saved.snapshot.months[0].properties.find((p:any)=>p.name==='Credit House');
+ assert.equal(property.sourceArCents,0);
+ assert.equal(property.totalCents,1200);
+ assert.equal(property.payments[1].amountCents,1300);
+ const appended=app.post({requestId:'credit-added-payment',revision:saved.snapshot.revision,changes:[
+  {kind:'appendPayments',propertyId:'0:4',payments:[{type:'Owner',amountCents:45000}]}
+ ]});
+ assert.equal(appended.ok,true,appended.error?.message);
+ assert.equal(appended.snapshot.months[0].properties[0].sourceArCents,0);
+ assert.equal(appended.snapshot.months[0].properties[1].sourceArCents,24338);
+});
+
 test('owner allocation backend preserves month identity and rejects mismatched month targets',()=>{
  const app=harness();
  app.state.data.forEach((r:any[],i:number)=>{r.splice(6,0,i===2||i===10||i===18?'Bank Details':'');app.state.formulas[i].splice(6,0,'');});app.state.maxColumns=11;
@@ -446,7 +466,14 @@ function harness() {
           if (!update.fields.includes('userEnteredValue')) return;
           const value = cell.userEnteredValue;
           formulas[r][c] = value?.formulaValue ?? '';
-          if (value?.formulaValue) { const match = value.formulaValue.match(/^=D(\d+)-SUM\(D(\d+):D(\d+)\)(?:\+SUMIF\(C\d+:C\d+,"Airbnb Owner Payout",D\d+:D\d+\))?$/); const direct = value.formulaValue.match(/^=D(\d+)$/); data[r][c] = direct ? Number(data[+direct[1] - 1][3]) : match ? Number(data[+match[1] - 1][3]) - data.slice(+match[2] - 1, +match[3]).reduce((sum, item) => sum + (value.formulaValue.includes('SUMIF')&&item[2]==='Airbnb Owner Payout'?0:Number(item[3])), 0) : ''; }
+          if (value?.formulaValue) {
+            const match = value.formulaValue.match(/^=MAX\(0,ROUND\(D(\d+)(?:-SUM\(D(\d+):D(\d+)\)(?:\+SUMIF\(C\d+:C\d+,"Airbnb Owner Payout",D\d+:D\d+\))?)?,2\)\)$/);
+            if (match) {
+              const received = match[2] ? data.slice(+match[2] - 1, +match[3]).reduce((sum, item) =>
+                sum + (value.formulaValue.includes('SUMIF') && item[2] === 'Airbnb Owner Payout' ? 0 : Number(item[3])), 0) : 0;
+              data[r][c] = Math.max(0, Math.round((Number(data[+match[1] - 1][3]) - received) * 100) / 100);
+            } else data[r][c] = '';
+          }
           else if (value?.numberValue !== undefined && cell.userEnteredFormat?.numberFormat?.type === 'DATE') data[r][c] = new Date(Date.UTC(1899, 11, 30 + value.numberValue, 12));
           else data[r][c] = value?.numberValue ?? value?.stringValue ?? value?.boolValue ?? '';
         }));
@@ -691,7 +718,7 @@ test('addProperty appends a complete source block, expands the grid, and preserv
   assert.equal(added.id, '0:28');
   assert.equal(added.name, 'New House');
   assert.deepEqual(added.payments.map((payment: any) => payment.type), []);
-  assert.equal(app.state.formulas[28][3], '=D28');
+  assert.equal(app.state.formulas[28][3], '=MAX(0,ROUND(D28,2))');
   assert.equal(app.state.formulas[9][3], '=D4-D5-D6-D7-D8-D9');
   assert.ok(app.state.maxRows >= 30);
   assert.equal(app.state.writes, 1);
@@ -766,7 +793,7 @@ test('new properties receive the standard monthly layout without changing existi
   }
   assert.equal(app.state.data[27][1], 'New House');
   assert.equal(app.state.data[30][3], 0);
-  assert.equal(app.state.formulas[28][3], '=D28');
+  assert.equal(app.state.formulas[28][3], '=MAX(0,ROUND(D28,2))');
   assert.deepEqual(app.state.data.slice(0, 26), originalValues);
   assert.deepEqual(app.state.formulas.slice(0, 26), originalFormulas);
   assert.deepEqual(app.state.formats.slice(0, 26), originalFormats);
@@ -784,7 +811,7 @@ test('standard formatting stays within a new block when the old template has ext
   assert.equal(result.ok, true, result.error?.message);
   assert.equal(result.snapshot.months[0].properties[3].id, '0:29');
   assert.equal(app.state.formats[29][9].borders.bottom.style, 'SOLID');
-  assert.equal(app.state.formulas[29][3], '=D29');
+  assert.equal(app.state.formulas[29][3], '=MAX(0,ROUND(D29,2))');
 });
 
 test('clearing a payment preserves blank-versus-zero semantics and rejects duplicate payment fields', () => {
@@ -848,8 +875,8 @@ test('bulk Airbnb rows insert atomically, preserve lower edits, and expand AR wi
   assert.equal(properties[0].payments.length, 7);
   assert.equal(properties[1].payments.length, 6);
   assert.equal(properties[2].payments[0].amountCents, 12000);
-  assert.equal(app.state.formulas[11][3], '=D4-SUM(D5:D11)');
-  assert.equal(app.state.formulas[20][3], '=D14-SUM(D15:D20)');
+  assert.equal(app.state.formulas[11][3], '=MAX(0,ROUND(D4-SUM(D5:D11),2))');
+  assert.equal(app.state.formulas[20][3], '=MAX(0,ROUND(D14-SUM(D15:D20),2))');
   assert.equal(app.state.formulas[28][3], '=D23-SUM(D24:D28)');
   assert.match(String(app.state.formulas[23][8]), /F24/);
   assert.equal(app.state.data[9][2], 'Airbnb Payment');
@@ -873,7 +900,7 @@ test('new properties support more than three Airbnb payouts with existing slots 
   assert.equal(property.payments.length, 5);
   assert.equal(property.payments.filter((p: any) => p.type === 'Airbnb').length, 5);
   assert.equal(property.sourceArCents, 2000);
-  assert.equal(app.state.formulas[33][3], '=D28-SUM(D29:D33)');
+  assert.equal(app.state.formulas[33][3], '=MAX(0,ROUND(D28-SUM(D29:D33),2))');
 });
 
 test('bulk payment validation rejects invalid fields and aggregate overflow without writes', () => {
@@ -935,7 +962,7 @@ test('sparse semantic payment slots create only actual rows after Owner and reta
   assert.equal(property.payments[2].payoutDate, '2026-11-02');
   assert.equal(property.sourceArCents, 8600);
   assert.equal(app.state.data.length, 33);
-  assert.equal(app.state.formulas[32][3], '=D28-SUM(D29:D32)');
+  assert.equal(app.state.formulas[32][3], '=MAX(0,ROUND(D28-SUM(D29:D32),2))');
   assert.equal(app.state.formats[28][2].textFormat.fontSize, 10);
   assert.equal(app.state.formats[30][2].textFormat.fontSize, 10);
   for (let r = 28; r <= 31; r++) {
@@ -957,7 +984,7 @@ test('typed payment appends support manual Vrbo and Owner imports with matching 
   assert.equal(app.state.formats[28][2].textFormat.fontSize, 10);
   assert.equal(app.state.formats[29][2].textFormat.fontSize, 10);
   assert.equal(app.state.formats[30][2].textFormat.fontSize, 10);
-  assert.equal(app.state.formulas[32][3], '=D28-SUM(D29:D32)');
+  assert.equal(app.state.formulas[32][3], '=MAX(0,ROUND(D28-SUM(D29:D32),2))');
 });
 
 test('an empty first template allows future payment insertion and no default Owner is created', () => {
@@ -1197,7 +1224,7 @@ test('property metadata edits preserve follow-up and linked task identity',()=>{
 test('deleting one payment removes its row and preserves neighboring properties',()=>{
  const app=harness();const before=app.read().snapshot;
  const result=app.post({requestId:'delete-payment-test',revision:before.revision,changes:[{kind:'deletePayment',paymentId:'0:21'}]});assert.equal(result.ok,true,result.error?.message);
- assert.equal(result.snapshot.months[0].properties[2].payments.length,4);assert.equal(result.snapshot.months[0].properties[2].payments[0].amountCents,13081);assert.equal(result.snapshot.months[0].properties[0].name,before.months[0].properties[0].name);assert.equal(app.state.formulas[24][3],'=D20-SUM(D21:D24)');
+ assert.equal(result.snapshot.months[0].properties[2].payments.length,4);assert.equal(result.snapshot.months[0].properties[2].payments[0].amountCents,13081);assert.equal(result.snapshot.months[0].properties[0].name,before.months[0].properties[0].name);assert.equal(app.state.formulas[24][3],'=MAX(0,ROUND(D20-SUM(D21:D24),2))');
 });
 test('deleting a property removes its entire block and rejects stale edits',()=>{
  const app=harness();const before=app.read().snapshot;
@@ -1215,7 +1242,7 @@ test('rename carries Status and task links; delete detaches history and removes 
 test('last payment deletion leaves a valid total-only AR formula',()=>{
  const app=harness();let before=app.read().snapshot;
  for(let i=0;i<5;i++){const saved=app.post({requestId:'delete-last-payment-'+i,revision:before.revision,changes:[{kind:'deletePayment',paymentId:'0:5'}]});assert.equal(saved.ok,true,saved.error?.message);before=saved.snapshot;}
- assert.equal(before.months[0].properties[0].payments.length,0);assert.equal(app.state.formulas[4][3],'=D4');assert.equal(before.months[0].properties[1].name,'Mtl 2429 Rue Allard Unit 1');
+ assert.equal(before.months[0].properties[0].payments.length,0);assert.equal(app.state.formulas[4][3],'=MAX(0,ROUND(D4,2))');assert.equal(before.months[0].properties[1].name,'Mtl 2429 Rue Allard Unit 1');
 });
 test('duplicate property names and mixed deletion requests are rejected before writes',()=>{
  for(const changes of [[{kind:'updateProperty',propertyId:'0:4',name:'Mtl 2429 Rue Allard Unit 1',manager:'TeamA'}],[{kind:'deletePayment',paymentId:'0:5'},{kind:'setTotal',propertyId:'0:4',amountCents:1}],[{kind:'deleteProperty',propertyId:'missing'}]]){

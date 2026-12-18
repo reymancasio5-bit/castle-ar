@@ -56,6 +56,16 @@ test('a single exact balance competing with an exact split requires manual alloc
  s.months[0].properties.push({id:'r',name:'Third',manager:'',totalCents:30000,payments:[]});
  assert.deepEqual(matchOwnerDeposits([{...deposit(),amountCents:30000}],s.months[0],s.owners!,[])[0].allocations,[]);
 });
+test('owner matching never discounts another property’s outstanding amount by an existing overpayment',()=>{
+ const s=snapshot();
+ applyOwnerChange(s,{...change(),amountCents:15000,allocations:[{propertyId:'p',amountCents:15000}]});
+ const rows=matchOwnerDeposits([
+  {...deposit('NET'),amountCents:15000},
+  {...deposit('HINTED'),propertyReference:'House',amountCents:5000},
+  {...deposit('FULL'),amountCents:20000}
+ ],s.months[0],s.owners!,s.ownerTransfers!);
+ assert.deepEqual(rows.map(row=>row.allocations),[[],[],[{propertyId:'q',amountCents:20000}]]);
+});
 test('automatic splits respect the selected or explicitly stated reporting month',()=>{
  const s=snapshot();const other={id:'oct',label:'October',month:'2026-10',properties:[{id:'oct:p',name:'House',manager:'',totalCents:7000,payments:[]}]};
  s.months.push(other);

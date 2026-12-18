@@ -67,6 +67,25 @@ test('owner allocations cannot exceed the available receipt balance',async()=>wi
  assert.equal(save.props.disabled,true);assert.match(text(root.toJSON()),/exceed.*(?:available|remaining)/i);
 }));
 
+test('an additional allocation shows the full credit without reducing another property’s balance',async()=>{
+ const snapshot:any=base();
+ snapshot.months[0].properties[0].payments.push({id:'p1',type:'Owner',amountCents:10000,payoutDate:'',bundleCents:10000,bankDate:'',bankCents:null,verifiedByDaisy:false});
+ await withImport(async(root,upload,submitted)=>{
+  await upload();
+  await act(async()=>button(root,'Edit').props.onClick());
+  await act(async()=>root.root.findByProps({'aria-label':'Allocate to Home A - October 2026'}).props.onChange({target:{value:'87.81'}}));
+  const [homeA,homeB]=root.root.findAllByProps({className:'owner-allocation'}).map(text);
+  assert.match(homeA,/Outstanding:\s*0\.00/);
+  assert.match(homeA,/Overpaid\s*12\.19/);
+  assert.match(homeA,/After Import:\s*100\.00 - Credit/);
+  assert.match(homeB,/After Import:\s*115\.91 - Outstanding/);
+  const save=root.root.findAllByType('button').find((node:any)=>text(node).startsWith('Save '));
+  assert.equal(save.props.disabled,false);
+  await act(async()=>save.props.onClick());
+  assert.deepEqual(submitted()[0].allocations,[{propertyId:'oct:a',monthId:'oct',amountCents:8781}]);
+ },snapshot);
+});
+
 test('an older backend blocks partial owner saves with an actionable message',async()=>{
  const snapshot:any=base();delete snapshot.ownerReceiptSchema;
  await withImport(async(root,upload)=>{await upload();await allocateOctober(root);assert.equal(root.root.findAllByType('button').find((node:any)=>text(node).startsWith('Save ')).props.disabled,true);assert.match(text(root.toJSON()),/Update.*Apps Script.*partial/i);},snapshot);

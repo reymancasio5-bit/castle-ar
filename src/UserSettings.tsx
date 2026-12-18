@@ -60,7 +60,8 @@ export default function UserSettings({ preferences, managers, onSave, onCancel }
           <select id={`${id}-status`} value={draft.defaultStatus} aria-describedby={`${id}-status-help`} onChange={event => update('defaultStatus', event.target.value as Preferences['defaultStatus'])}>
             <option value="all">All Statuses</option>
             <option value="outstanding">Outstanding</option>
-            <option value="paid">Collected</option>
+            <option value="paid">Paid</option>
+            <option value="overpaid">Overpaid</option>
             <option value="unverified">Needs Verification</option>
           </select>
         </div>

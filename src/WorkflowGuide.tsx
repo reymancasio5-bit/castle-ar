@@ -17,7 +17,7 @@ const steps = [
     title: "Record Incoming Payments",
     when: 'When a platform payout or owner payment is confirmed',
     who: "Account Manager",
-    how: <>Open the property’s Airbnb, Vrbo, or Owner payment row. Enter the <strong>Payment Amount</strong> and <strong>Payout Date</strong>, and add the <strong>Bundle Amount</strong> when available. Select <strong>Save Changes</strong>. Collected and outstanding totals update automatically.</>,
+    how: <>Open the property’s Airbnb, Vrbo, or Owner payment row. Enter the <strong>Payment Amount</strong> and <strong>Payout Date</strong>, and add the <strong>Bundle Amount</strong> when available. Select <strong>Save Changes</strong>. The full payment appears in Collected. Any excess appears under <strong>Overpaid</strong> and stays with that property. Select <strong>Overpaid</strong> on the overview to review credits.</>,
   },
   {
     title: "Follow up with the Owner",
