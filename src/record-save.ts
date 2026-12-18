@@ -6,7 +6,7 @@ import {prepareFreshBankImport} from './import-save.ts';
 const canonical=(value:unknown):string=>JSON.stringify(value,(_key,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.entries(item).filter(([key])=>key!=='updatedAt'&&key!=='createdAt').sort(([a],[b])=>a.localeCompare(b))):item);
 const same=(a:unknown,b:unknown)=>canonical(a)===canonical(b);
 const paymentValue=({id:_,...p}:Payment)=>p;
-const propertyValue=(p:Property)=>({name:p.name,manager:p.manager,totalCents:p.totalCents,payments:p.payments.map(paymentValue),followUp:p.followUp});
+const propertyValue=(p:Property)=>({name:p.name,manager:p.manager,totalCents:p.totalCents,payToLandlordCents:p.payToLandlordCents,payments:p.payments.map(paymentValue),followUp:p.followUp});
 export class RecordConflict extends Error {
   constructor(details:string[]){super(details.join('\n\n'));this.name='RecordConflict';}
 }
@@ -66,6 +66,9 @@ export function prepareRecordChanges(original:Snapshot,changes:Change[],latest:S
   }
   const result:Change[]=[];
   for(const change of changes){
+    if ((change.kind==='setPayToLandlord'||(change.kind==='addProperty'&&change.payToLandlordCents!==undefined)) && latest.payToLandlordSchema!==1) {
+      throw new Error('Update the AR backend before saving Pay To Landlord.');
+    }
     switch(change.kind){
       case 'saveListing':{
         const before=listingCatalog(original).find(l=>l.id===change.listing.id),current=listingCatalog(latest).find(l=>l.id===change.listing.id);
@@ -110,6 +113,13 @@ export function prepareRecordChanges(original:Snapshot,changes:Change[],latest:S
         const {before,current}=property(change.propertyId);
         const value=merge({name:before.name,manager:before.manager},{name:change.name,manager:change.manager},{name:current.name,manager:current.manager},before.name);
         if(value.name!==current.name||value.manager!==current.manager)result.push({...change,propertyId:current.id,...value});break;
+      }
+      case 'setPayToLandlord':{
+        const {before,current}=property(change.propertyId);
+        const values=(p:Property)=>({payToLandlordCents:p.payToLandlordCents??0});
+        const value=merge(values(before),{payToLandlordCents:change.amountCents},values(current),before.name);
+        if(value.payToLandlordCents!==(current.payToLandlordCents??0))result.push({...change,propertyId:current.id,amountCents:value.payToLandlordCents});
+        break;
       }
       case 'setTotal':{
         const {before,current}=property(change.propertyId),value=merge({totalCents:before.totalCents},{totalCents:change.amountCents},{totalCents:current.totalCents},`${before.name} expected amount`);

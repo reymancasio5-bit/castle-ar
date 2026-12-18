@@ -1,13 +1,20 @@
 import {applyListingChange} from './listings.ts';
 import {bootstrapManagers, applyManagerChange, resolveManager} from './managers.ts';
 import { sampleSnapshot } from './sample.ts';
-import type { Change, Payment, Snapshot } from './types.ts';
+import type { Change, Payment, Property, Snapshot } from './types.ts';
 import { validateFollowUpDraft } from './follow-ups.ts';
 import {recordPreviewReceipt,protectReceiptHistory} from './bank-reconciliation.ts';
 import {applyOwnerChange} from './owners.ts';
+function setPayToLandlord(property:Property,cents:number) {
+ if(property.bundleOnly)throw new Error('Only regular monthly properties support Pay To Landlord.');
+ if(!Number.isSafeInteger(cents)||cents<0||cents>999999999999)throw new Error('Enter a valid landlord amount of zero or more.');
+ if(cents)property.payToLandlordCents=cents;
+ else delete property.payToLandlordCents;
+}
+
 export function createPreviewApi(ownerDemo=false) {
  let state:Snapshot=bootstrapManagers(sampleSnapshot);state.bundleMatchingSchema=1;state.bankStatementSchema=2;state.bankReceiptSchema=1;state.bankAccountSuffixSchema=1;state.bankReceipts=[];state.recordEditingSchema=1;
- state.listingSchema=1;state.listings=[];state.airbnbRecipientSchema=1;state.ownerAllocationSchema=1;state.ownerReceiptSchema=1;state.ownerSchema=1;state.ownerBankNamesSchema=1;state.owners=[];state.ownerTransfers=[];
+ state.payToLandlordSchema=1;state.listingSchema=1;state.listings=[];state.airbnbRecipientSchema=1;state.ownerAllocationSchema=1;state.ownerReceiptSchema=1;state.ownerSchema=1;state.ownerBankNamesSchema=1;state.owners=[];state.ownerTransfers=[];
  if(ownerDemo){
   const propertyName='Mtl 404 Le Bijou';
   state.owners=[{id:'demo-owner',name:'Bijou Demo Owner',bankName:'BIJOU DEMO OWNER',email:'',notes:'Fictional owner for testing statement allocation.',active:true,propertyNames:[propertyName]}];
@@ -51,11 +58,17 @@ export function createPreviewApi(ownerDemo=false) {
     for (const { index, ...fields } of [...(c.initialPayments ?? [])].sort((a,b)=>(a.index===4?-1:a.index)-(b.index===4?-1:b.index))) {
      payments.push({id:id+':'+index,type:index===4?'Owner':index===3?'Vrbo':'Airbnb',payoutDate:'',bundleCents:null,bankDate:'',bankCents:null,verifiedByDaisy:false,...fields});
     }
-    month.properties.push({id,name:c.name,manager:manager.name,managerId:manager.id,totalCents:c.totalCents,...(c.bundleOnly?{bundleOnly:true}:{}),payments});
+    const property:Property={id,name:c.name,manager:manager.name,managerId:manager.id,totalCents:c.totalCents,...(c.bundleOnly?{bundleOnly:true}:{}),payments};
+    if(c.payToLandlordCents!==undefined)setPayToLandlord(property,c.payToLandlordCents);
+    month.properties.push(property);
     for (const fields of c.additionalPayments ?? []) month.properties[month.properties.length - 1].payments.push({id:crypto.randomUUID(),type:'Airbnb',payoutDate:'',bundleCents:null,bankDate:'',bankCents:null,verifiedByDaisy:false,...fields});
    } else {
     const properties=next.months.flatMap(m=>m.properties);
     if(c.kind==='setTotal'){const p=properties.find(p=>p.id===c.propertyId);if(!p)throw new Error('Property not found.');p.totalCents=c.amountCents;}
+    else if(c.kind==='setPayToLandlord') {
+     const p=properties.find(p=>p.id===c.propertyId);if(!p)throw new Error('Property not found.');
+     setPayToLandlord(p,c.amountCents);
+    }
     else if(c.kind==='updateFollowUp') {
      validateFollowUpDraft(c);
      const p=properties.find(p=>p.id===c.propertyId);if(!p)throw new Error('Property not found.');

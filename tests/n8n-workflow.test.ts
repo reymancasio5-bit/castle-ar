@@ -70,6 +70,10 @@ function session(flow:any=main) {
 function apply(grid:any,plan:any) {
   for (const r of plan.batch.requests) {
     if (r.addSheet) grid.sheets.push({properties:r.addSheet.properties,data:[{rowData:[]}]});
+    if (r.appendDimension) {
+      const {sheetId,dimension,length}=r.appendDimension;
+      grid.sheets.find((s:any)=>s.properties.sheetId===sheetId).properties.gridProperties[dimension==='ROWS'?'rowCount':'columnCount']+=length;
+    }
     if (r.insertDimension) {
       const {sheetId,startIndex,endIndex}=r.insertDimension.range;
       const data=grid.sheets.find((s:any)=>s.properties.sheetId===sheetId).data[0].rowData;
@@ -88,6 +92,47 @@ function apply(grid:any,plan:any) {
     }
   }
 }
+
+test('Pay To Landlord survives a reload and never becomes a payment, AR or a bundle',()=>{
+  const grid=fixture();
+  const read=()=>session().start({action:'read'},grid).reply.snapshot;
+  const before=read(), existing=before.months[0].properties[0];
+  assert.equal(before.payToLandlordSchema,1);
+  const save=(changes:any[],requestId:string)=>session().start({requestId,revision:read().revision,changes},grid);
+  const add={kind:'addProperty',monthId:'0',name:'Oak',manager:existing.manager,totalCents:0,payToLandlordCents:23456};
+  const edit={kind:'setPayToLandlord',propertyId:existing.id,amountCents:1200};
+  const plan=save([add,edit],'save-landlord-amounts');
+  assert.equal(plan.route,'write',plan.reply?.error?.message);
+  assert.equal(plan.batch.requests.filter((r:any)=>r.appendDimension?.dimension==='COLUMNS').length,1);
+  apply(grid,plan);
+  const after=read(),[elm,oak]=after.months[0].properties;
+  assert.deepEqual(elm,{...existing,payToLandlordCents:1200});
+  assert.equal(oak.payToLandlordCents,23456);
+  assert.equal(balance(oak),0);
+  assert.deepEqual(oak.payments,[]);
+  const clear=save([{...edit,amountCents:0}],'clear-landlord-amount');
+  apply(grid,clear);
+  assert.deepEqual(read().months[0].properties[0],existing);
+  assert.notEqual(after.revision,read().revision);
+  assert.equal(read().months[0].properties[1].payToLandlordCents,23456);
+  for(const changes of [[edit,edit],[{...edit,amountCents:-1}],[{...add,name:'Birch',payToLandlordCents:1.01}],[{...add,name:'Maple',bundleOnly:true}]]){
+    assert.equal(save(changes,'invalid-landlord-amount').reply.error.code,'VALIDATION');
+  }
+});
+
+test('landlord writes cannot replace unrelated data or formulas in column R',()=>{
+  for(const value of [cell('manual'),cell(0),{userEnteredValue:{formulaValue:'=""'}}]){
+    const grid=fixture();
+    grid.sheets[0].properties.gridProperties.columnCount=18;
+    grid.sheets[0].data[0].rowData[3].values[17]=value;
+    const before=session().start({action:'read'},grid).reply.snapshot;
+    const plan=session().start({requestId:'protect-other-cells',revision:before.revision,changes:[
+      {kind:'setPayToLandlord',propertyId:before.months[0].properties[0].id,amountCents:12345}
+    ]},grid);
+    assert.equal(plan.route,'respond');
+    assert.equal(plan.reply.error.code,'CONFLICT');
+  }
+});
 
 test('the site uses the persistent production route for repeated webhook calls',()=>{
   const window:any={};

@@ -89,6 +89,7 @@ export function createExportSheets(snapshot: Snapshot, monthId: string) {
   const bundleRecords = month.properties.filter(property => property.bundleOnly).flatMap(property => property.payments.map(payment => ({Month:month.label,Property:property.name,Manager:property.manager,'Received By':payment.receivedBy==='owner'?'Owner':'Castle','Airbnb payment':payment.amountCents === null ? null : payment.amountCents / 100,'Payout date':payment.payoutDate,'Bundle amount':payment.bundleCents === null ? null : payment.bundleCents / 100,'Bank Details':payment.bankDetails ?? '', 'Bank date':payment.bankDate,'Bank amount':payment.bankCents === null ? null : payment.bankCents / 100,'System check':systemStatus(payment),'Verified by Daisy':payment.verifiedByDaisy})));
   arProperties.forEach(property => {
     const paid = collected(property);
+    const firstRecord = records.length;
     totalCents += property.totalCents;
     paidCents += paid;
     const base = { Month: month.label, Property: property.name, Manager: property.manager, Total: property.totalCents / 100, 'Accounts receivable': (property.totalCents - paid) / 100 };
@@ -98,6 +99,8 @@ export function createExportSheets(snapshot: Snapshot, monthId: string) {
       const label = payment.type === 'Airbnb' ? `Airbnb ${++airbnbIndex}` : payment.type;
       records.push({ ...base, 'Payment type': label, 'Received By':payment.receivedBy==='owner'?'Owner':'Castle', 'Payment amount': payment.amountCents === null ? null : payment.amountCents / 100, 'Payout date': payment.payoutDate, 'Bundled payment': payment.bundleCents === null ? null : payment.bundleCents / 100, 'Bank Details': payment.bankDetails??'', 'Bank date': payment.bankDate, 'Bank amount': payment.bankCents === null ? null : payment.bankCents / 100, 'Verified by Daisy': payment.verifiedByDaisy });
     });
+    // Each landlord amount belongs to the listing, even if it has several payment rows.
+    if (property.payToLandlordCents) records[firstRecord]['Pay To Landlord'] = property.payToLandlordCents / 100;
   });
   const summary: unknown[][] = [
     ['Castle Monthly AR', month.label], ['Properties', arProperties.length],
@@ -118,7 +121,7 @@ export function exportWorkbook(snapshot: Snapshot, monthId: string): void {
   xlsx.utils.book_append_sheet(workbook, bundles, 'Bundle Matching');
   const details = xlsx.utils.json_to_sheet(records);
   const summarySheet = xlsx.utils.aoa_to_sheet(summary);
-  details['!cols'] = [{ wch: 22 }, { wch: 32 }, { wch: 24 }, { wch: 18 }, { wch: 22 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 20 }, {wch:20}];
+  details['!cols'] = [{ wch: 22 }, { wch: 32 }, { wch: 24 }, { wch: 18 }, { wch: 22 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 20 }, {wch:20}, {wch:20}, {wch:20}];
   summarySheet['!cols'] = [{ wch: 24 }, { wch: 85 }];
   for (const [address, cell] of Object.entries(details)) {
     if (!address.startsWith('!') && typeof cell === 'object' && cell !== null && 't' in cell && cell.t === 'n') (cell as SpreadsheetCell).z = '#,##0.00;[Red](#,##0.00)';

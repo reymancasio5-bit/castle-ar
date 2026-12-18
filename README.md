@@ -10,6 +10,12 @@ Follow the [n8n setup and cutover guide](n8n/README.md). Import [Castle Monthly 
 
 After bank statement review and confirmation, each matched or selected owner payment shows the original **deposit total** in Payout Bundle Amount (F). The property payment (D) and Bank Received Amount (I) hold only that property's allocation. A 1,000.00 transfer split 600.00 and 400.00 shows 1,000.00 on both rows and reduces total AR by 1,000.00. Separate deposits from one owner stay separate. With partial allocations, the unallocated amount remains on the original receipt, and later allocations use the same full deposit indicator. Existing payment rows are unchanged.
 
+### Pay To Landlord
+
+Each regular monthly property supports an optional **Pay To Landlord** amount. The overview shows this outgoing amount separately, and the workbook export includes it once per property. It leaves expected amounts, collections, AR, bank verification and bundle totals unchanged. Clear the field or enter zero to remove it.
+
+The app stores the amount in column R of that property's Total Payment row, under a **Pay To Landlord** header. The save stops if it would overwrite unrelated data or a formula there. Bundle Matching rows do not use this field. The UI displays the field when the connected backend advertises `payToLandlordSchema`.
+
 ## Run locally
 
 Use Node.js 24 (or at least 22.13).

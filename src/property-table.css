@@ -8,6 +8,25 @@
 .property-table .bank-column { width: 17%; }
 .property-table .status-column { width: 16%; }
 .property-table .action-column { width: 4%; }
+.property-table.with-landlord .property-column { width: 25%; }
+.property-table.with-landlord .amount-column { width: 10.7%; }
+.property-table.with-landlord .landlord-column { width: 13.9%; }
+.property-table.with-landlord .bank-column { width: 13%; }
+.property-table.with-landlord .status-column { width: 12%; }
+.property-table.with-landlord .landlord-amount { text-align: right; }
+.property-table.with-landlord th.landlord-amount { white-space: normal; line-height: 1.3; }
+.property-table.with-landlord th:nth-child(7), .property-table.with-landlord td:nth-child(7) { text-align: center; }
+.landlord-field { display: grid; gap: 8px; }
+.drawer-summary .landlord-field {
+ grid-column: 1 / -1; display: grid; grid-template-columns: 1.2fr 2fr;
+ align-items: center; gap: 22px; border-top: 1px solid #dfe4db; padding-top: 14px;
+}
+.landlord-field .field-help { margin: 0; }
+@media (max-width: 560px) {
+ .drawer-summary .landlord-field { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+ .records-panel .property-table-wrap:has(.with-landlord) { display: none; }
+ .records-panel .property-table-wrap:has(.with-landlord) + .property-mobile-list { display: grid; }
+}
 .property-table th, .property-table td {
  padding: 20px clamp(2px, .8cqw, 10px); vertical-align: middle;
  white-space: nowrap; overflow-wrap: normal; word-break: normal;
