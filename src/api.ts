@@ -63,11 +63,11 @@ function webhookApi(endpoint:string) {
  return {
   read:async()=>checked(await request({action:'read'})),
   save:async(revision:string,changes:Change[],onProgress?:ReportProgress)=>runProgress('Saving To Google Sheets',async report=>{
-   report({label:'Sending Data · Waiting For Server'});
+   report({label:'Waiting for server confirmation.'});
    const requestId=crypto.randomUUID(),deadline=Date.now()+7*60*1000;
    let reply=await request({requestId,revision,changes}).catch(()=>undefined);
    for(let attempt=0;(!reply||reply.pending||reply.error?.code==='WRITE_UNCONFIRMED') && Date.now()<deadline;attempt++){
-    report({label:'Waiting For Save Confirmation'});
+    report({label:'Checking whether the server saved your changes.'});
     await new Promise(resolve=>setTimeout(resolve,Math.min(1500*(attempt+1),15000)));
     reply=await request({action:'status',requestId}).catch(()=>undefined);
    }
@@ -75,7 +75,7 @@ function webhookApi(endpoint:string) {
    const snapshot=checked(reply);
    report({label:'Save Confirmed',completed:3,total:3,unit:'steps'});
    return snapshot;
-  },onProgress),
+  },onProgress,'save'),
   assistant:async(requestBody:AssistantRequest,onProgress?:(label:string)=>void):Promise<AssistantReply>=>{
    const send=async(report:ReportProgress)=>{
     const label='Waiting For Castle Assistant';
@@ -114,7 +114,7 @@ export function createApi(input:string, transport?:Transport) {
   },
   save:async(revision:string,changes:Change[],onProgress?:ReportProgress)=>runProgress('Saving To Google Sheets',async report=>{
    const update=report;
-   update({label:'Sending Data · Waiting For Server'});
+   update({label:'Waiting for server confirmation.'});
    const requestId=crypto.randomUUID();const cleanup=io.post({requestId,revision,changes});
    try {
     const deadline=Date.now()+7*60*1000;
@@ -124,13 +124,13 @@ export function createApi(input:string, transport?:Transport) {
      try {reply=await io.get({action:'status',requestId});}
      catch(error){
       if(!['TRANSPORT_TIMEOUT','TRANSPORT_NETWORK'].includes((error as {code?:string})?.code??''))throw error;
-      update({label:'Waiting For Save Confirmation'});continue;
+      update({label:'Checking whether the server saved your changes.'});continue;
      }
      if(reply.pending&&reply.saveProgress)update(reply.saveProgress);
      if(!reply.pending){const snapshot=checked(reply);update({label:'Save Confirmed',completed:3,total:3,unit:'steps'});return snapshot;}
     }
     throw new Error('Save was not confirmed. It may have completed; refresh Google Sheets before trying again.');
    } finally {cleanup()}
-  },onProgress)
+  },onProgress,'save')
  };
 }

@@ -1,4 +1,201 @@
-.upload-progress-panel{position:fixed;right:24px;bottom:24px;width:min(380px,calc(100vw - 32px));max-height:45vh;overflow:auto;z-index:34;border:1px solid #cbd6cf;border-radius:14px;background:#fff;color:#263b30;box-shadow:0 10px 40px #17352626;text-align:left;font-size:14px}
-.upload-progress-item{padding:16px 18px}.upload-progress-item+.upload-progress-item{border-top:1px solid #e4eae6}.upload-progress-heading,.upload-progress-status{display:flex;align-items:center;justify-content:space-between;gap:12px}.upload-progress-heading strong{overflow-wrap:anywhere;font-size:14px}.upload-progress-heading button{border:0;background:transparent;font-size:24px;color:inherit;cursor:pointer}.upload-progress-status{margin:9px 0;font-size:13px}.upload-progress-status span{overflow-wrap:anywhere}.upload-progress-status b{font-variant-numeric:tabular-nums;white-space:nowrap}.upload-progress-item progress{display:block;width:100%;height:9px;accent-color:#356b4d}.upload-progress-item small{display:block;margin-top:8px;color:#607267;font-size:11px;line-height:1.5}
-@media(max-width:600px){.upload-progress-panel{right:16px;bottom:12px}}
-.upload-progress-item p{font-size:12px;line-height:1.5;margin:8px 0;color:#607267}.upload-progress-item>.button{margin-top:8px}.upload-background-note{padding:0 18px 12px;margin:0;color:#607267;font-size:11px}.upload-progress-panel{bottom:80px}
+/* One fixed surface for foreground and background operations. */
+.upload-progress-panel {
+  --progress-ink: #182e27;
+  --progress-green: #186447;
+  --progress-edge: 18px;
+  position: fixed;
+  z-index: 34;
+  right: 24px;
+  bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
+  width: min(388px, calc(100vw - 32px));
+  max-height: 48vh;
+  max-height: min(52dvh, calc(100dvh - 112px - env(safe-area-inset-bottom, 0px)));
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  background: #fff;
+  border: 1px solid #dce5e0;
+  border-radius: 16px;
+  box-shadow: 0 14px 36px -10px #122c2226, 0 3px 8px #122c220a, 0 1px 2px #122c2208;
+  color: var(--progress-ink);
+  font: 400 13px/1.45 'DM Sans', 'Segoe UI', sans-serif;
+  text-align: left;
+  letter-spacing: normal;
+  animation: progress-enter 220ms cubic-bezier(.2,.75,.3,1) backwards;
+}
+.upload-progress-panel * { box-sizing: border-box; }
+.upload-progress-panel > * + * { border-top: 1px solid #e7edea; }
+.upload-progress-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  align-items: start;
+  gap: 14px 13px;
+  padding: 17px var(--progress-edge);
+  margin: 0;
+}
+.upload-progress-item .progress-symbol {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 13px;
+  background: linear-gradient(145deg, #eff9f3, #dcefe4);
+  box-shadow: inset 0 0 0 1px #19573c0a;
+  color: var(--progress-green);
+}
+.upload-progress-item[data-state="complete"] .progress-symbol {
+  color: #fff;
+  background: linear-gradient(145deg, #26865f, #176145);
+}
+.upload-progress-item[data-state="error"] .progress-symbol { color: #b5342d; background: #fff0ee; }
+.upload-progress-item[data-state="review"] .progress-symbol { color: #92540c; background: #fff4db; }
+
+.upload-progress-item .progress-copy { min-width: 0; overflow-wrap: anywhere; }
+.upload-progress-item .progress-copy strong {
+  display: block;
+  padding-right: 34px;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 21px;
+  letter-spacing: -.025em;
+  color: var(--progress-ink);
+}
+.upload-progress-item[data-state="working"] .progress-copy strong { padding-right: 78px; }
+.upload-progress-item[data-state="review"] .progress-copy strong { padding-right: 0; }
+.upload-progress-item .progress-copy p {
+  margin: 3px 0 0;
+  font: inherit;
+  line-height: 19px;
+  color: #52655e;
+  white-space: pre-line;
+}
+.upload-progress-item .progress-meta {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  right: var(--progress-edge);
+  top: 16px;
+  height: 23px;
+  font-variant-numeric: tabular-nums;
+}
+.progress-meta .progress-elapsed {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #f2f6f4;
+  color: #52665d;
+  font-size: 11.5px;
+  line-height: 22px;
+  font-weight: 550;
+  border-radius: 7px;
+  padding: 0 7px;
+}
+.progress-meta .progress-percent { color: var(--progress-green); font-weight: 700; }
+.upload-progress-item .progress-meter { grid-column: 1 / -1; min-width: 0; }
+.upload-progress-item .progress-track {
+  height: 4px;
+  overflow: hidden;
+  background: #e4eee8;
+  border-radius: 10px;
+}
+.progress-track .progress-fill, .progress-track .progress-sweep {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #166348, #36a477);
+}
+.progress-track .progress-fill { transition: width 220ms ease-out; }
+/* The moving segment indicates activity only. Widths are measured for known totals. */
+.progress-track .progress-sweep {
+  width: 40%;
+  transform: translateX(75%);
+  animation: progress-travel 1.65s cubic-bezier(.48,0,.52,1) infinite alternate;
+}
+.upload-progress-item .progress-meter small {
+  display: block;
+  margin-top: 7px;
+  color: #52655e;
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+}
+
+.upload-progress-panel button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 650;
+  color: var(--progress-green);
+}
+.upload-progress-panel button:focus-visible { outline: 2px solid #197254; outline-offset: 2px; }
+.upload-progress-panel .progress-dismiss {
+  margin-right: -7px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: #60736a;
+}
+.upload-progress-panel .progress-dismiss:hover, .upload-progress-panel .progress-resume:hover { background: #eff5f1; }
+.upload-progress-panel .progress-review {
+  grid-column: 2;
+  justify-self: start;
+  padding: 8px 13px;
+  background: var(--progress-green);
+  color: #fff;
+}
+.upload-progress-panel .progress-review:hover { background: #104b36; }
+.upload-progress-panel .progress-resume {
+  width: 100%;
+  justify-content: space-between;
+  padding: 13px var(--progress-edge);
+  text-align: left;
+  overflow-wrap: anywhere;
+  border-radius: 0;
+}
+.upload-progress-panel .progress-resume:not(:first-child) { border-top: 1px solid #e7edea; }
+.upload-progress-panel .progress-resume svg { flex: none; }
+.upload-progress-panel .progress-resume:focus-visible { outline-offset: -3px; }
+
+/* Leave confirmation controls clear. The save resumes when the dialog closes. */
+.confirmation-dialog .upload-progress-panel { display: none; }
+@media (min-width: 880px) {
+  body:has(.castle-assistant[open]) > .upload-progress-panel { right: 420px; }
+}
+@media (max-width: 600px) {
+  .upload-progress-panel {
+    --progress-edge: 15px;
+    right: 16px;
+    bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+  }
+  .upload-progress-item { padding-block: 15px; grid-template-columns: 36px minmax(0, 1fr); gap: 12px 10px; }
+  .upload-progress-item .progress-symbol { width: 36px; height: 36px; border-radius: 11px; }
+  .upload-progress-item .progress-meta { top: 14px; }
+  .upload-progress-panel .progress-dismiss { width: 36px; height: 36px; }
+}
+@media (max-width: 360px) {
+  .progress-meta .progress-elapsed svg { display: none; }
+  .upload-progress-item[data-state="working"] .progress-copy strong { padding-right: 52px; }
+}
+@keyframes progress-enter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes progress-travel {
+  from { transform: translateX(0); }
+  to { transform: translateX(150%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .upload-progress-panel, .progress-track .progress-sweep { animation: none; }
+  .progress-track .progress-fill { transition: none; }
+}
+@media (forced-colors: active) {
+  .upload-progress-item .progress-track { outline: 1px solid CanvasText; }
+  .progress-track .progress-fill, .progress-track .progress-sweep { background: Highlight; forced-color-adjust: none; }
+}

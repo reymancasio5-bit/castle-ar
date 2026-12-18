@@ -1,6 +1,8 @@
-export type Progress = {label:string;completed?:number;total?:number;unit?:string};
+export type Progress = {label:string;completed?:number;total?:number;unit?:string;review?:()=>void};
 export type ReportProgress = (progress:Progress)=>void;
-export type OperationProgress = Progress & {id:number;title:string;state:'working'|'complete'|'error';open?:()=>void};
+export type OperationProgress = Progress & {
+ id:number;title:string;startedAt:number;kind:'file'|'save'|'preview';state:'working'|'complete'|'error';
+};
 let sequence=0;
 let operations:OperationProgress[]=[];
 const listeners=new Set<()=>void>();
@@ -13,18 +15,20 @@ export function progressPercent(progress:Progress):number|undefined {
  return Math.max(0,Math.min(100,Math.floor(progress.completed!/progress.total!*100)));
 }
 /** Percentages describe completed work in the current stage, never elapsed time. */
-export async function runProgress<T>(title:string,work:(report:ReportProgress)=>Promise<T>,parent?:ReportProgress,open?:()=>void):Promise<T>{
+export async function runProgress<T>(title:string,work:(report:ReportProgress)=>Promise<T>,parent?:ReportProgress,kind:OperationProgress['kind']='file'):Promise<T>{
  if(parent)return work(parent);
- const id=++sequence;
- operations=[...operations.filter(p=>p.state!=='complete'),{id,title,label:'Preparing',state:'working',open}];publish();
- const report:ReportProgress=progress=>{operations=operations.map(p=>p.id===id?{id,title,state:'working',open,...progress}:p);publish();};
+ const id=++sequence, base={id,title,kind,startedAt:Date.now()};
+ operations=[...operations.filter(p=>p.state!=='complete'),{...base,label:'Preparing',state:'working'}];publish();
+ const report:ReportProgress=progress=>{
+  operations=operations.map(p=>p.id===id&&p.state==='working'?{...base,state:'working',...progress}:p);publish();
+ };
  try{
   const result=await work(report);
-  operations=operations.map(p=>p.id===id?{...p,label:'Complete',completed:1,total:1,unit:undefined,state:'complete'}:p);publish();
+  operations=operations.map(p=>p.id===id?{...base,label:'Complete',completed:1,total:1,state:'complete'}:p);publish();
   if(typeof window!=='undefined'&&typeof window.setTimeout==='function')window.setTimeout(()=>dismissProgress(id),4000);
   return result;
  }catch(error){
-  operations=operations.map(p=>p.id===id?{...p,label:error instanceof Error?error.message:'Unable to complete this operation.',completed:undefined,total:undefined,state:'error'}:p);publish();
+  operations=operations.map(p=>p.id===id?{...base,label:error instanceof Error?error.message:'Unable to complete this operation.',state:'error'}:p);publish();
   throw error;
  }
 }

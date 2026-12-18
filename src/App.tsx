@@ -175,23 +175,20 @@ export default function App({ api, configured }: { api: Api; configured: boolean
     if(snapshot?.bundleMatchingSchema!==1&&changes.some(c=>c.kind==='addProperty'&&c.bundleOnly))throw new Error('Update the Apps Script deployment before saving bundle-only imports.');
     const original=revisionSnapshots.current.get(revision);
     const submitted=structuredClone(changes);
-    let reviewAction:(()=>void)|undefined;
-    const returnToTask=()=>{setView(view);setMonthId(monthId);setSearch('');setManager('all');setStatus('all');setFollowUpFilter('all');reviewAction?.();};
     pauseRefresh();
     return runProgress('Saving Records',async report=>{
-      report({label:'Queued · Waiting For Earlier Saves'});
+      report({label:'Waiting for earlier saves to finish.'});
       return saveQueue.enqueue(async()=>{
       if(!prepare&&!original)throw new Error('The original editing session is no longer available. Your draft is kept; reopen this record before saving.');
       const rebuild=prepare??(async(latest:Snapshot)=>{
         try{return prepareRecordChanges(original!,submitted,latest);}
         catch(error){
           if(!(error instanceof RecordConflict))throw error;
-          report({label:'Needs Your Review · Select View Task'});
           const accepted=await new Promise<boolean>(resolve=>{
-            reviewAction=()=>{
-              reviewAction=undefined;
+            report({label:'Someone else edited the same fields.',review:()=>{
+              report({label:'Waiting for your decision.'});
               void confirmConcurrentChange({title:'Review Concurrent Changes',message:error.message+'\n\nSave your changes to these fields? Other users’ changes to different fields will be kept.',confirmLabel:'Save My Changes'}).then(resolve,()=>resolve(false));
-            };
+            }});
           });
           if(!accepted)throw new Error('Save cancelled. Your edits are kept so you can review or adjust them.');
           return prepareRecordChanges(original!,submitted,latest,true);
@@ -200,9 +197,8 @@ export default function App({ api, configured }: { api: Api; configured: boolean
       const next = await saveRebuiltImport(api,rebuild,undefined,'Other users are still saving. Your edits are kept; try saving again in a moment.',report);
       syncRef.current?.acceptSaved(next);
       try{broadcastRef.current?.postMessage({revision:next.revision});}catch{/* Other tabs still refresh on their timer. */}
-      setNotice(configured ? 'Changes saved to Google Sheets.' : 'Preview updated. Changes reset when you reload this page.');
       },JSON.stringify({revision,changes:submitted}));
-    },undefined,returnToTask);
+    },undefined,configured?'save':'preview');
   }
   function openProperty(property: Property) { if(selected){openBackgroundPanel(selected.name);return;} pauseRefresh();setSelectedMonth(snapshot?.months.find(m=>m.properties.some(p=>p.id===property.id))??month??null);setSelectedRevision(snapshot?.revision??''); setSelected(property); }
   function openBankImport(targetMonth=month,file?:File,transfer?:OwnerTransfer) { if(bankImportOpen){if((file&&file!==bankFile)||(transfer&&transfer.id!==bankOwnerTransfer?.id))setNotice('A bank import is already open. Finish or close it before opening another transaction.');openBackgroundPanel('Import Bank Statement');return;} setBankMonth(targetMonth??null);setBankFile(file);setBankOwnerTransfer(transfer);pauseRefresh(); setBankImportOpen(true); }
