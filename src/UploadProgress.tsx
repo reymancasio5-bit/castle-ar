@@ -1,4 +1,4 @@
-import {useEffect, useState, useSyncExternalStore} from 'react';
+import {useEffect, useId, useState, useSyncExternalStore, type CSSProperties} from 'react';
 import {createPortal} from 'react-dom';
 import {ArrowUpRight, CircleAlert, CircleCheck, Clock3, CloudUpload, FileUp, GitCompare, X} from 'lucide-react';
 import {dismissProgress, getProgress, progressPercent, subscribeProgress, type OperationProgress} from './operation-progress';
@@ -32,18 +32,54 @@ function notificationCopy(operation:OperationProgress) {
   return {title, label};
 }
 
+// Two identical periods let each wave drift by one full period without a seam.
+const wave = 'M0 0 C16 -10 34 -10 50 0 S84 10 100 0 S134 -10 150 0 S184 10 200 0 V120 H0 Z';
+
+function LiquidProgress({label, percent, count, file}:{
+  label:string; percent?:number; count?:string; file:boolean;
+}) {
+  const id = useId();
+  const Icon = file ? FileUp : CloudUpload;
+  const style = percent === undefined ? undefined : {'--waterline': `${100-percent}%`} as CSSProperties;
+  return <span className="progress-liquid" role="progressbar" aria-label={label}
+    aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} aria-valuetext={count} style={style}>
+    <svg viewBox="0 0 100 100" className="liquid-glass" aria-hidden="true">
+      <defs>
+        <linearGradient id={`${id}-water`} x1="0" y1="0" x2=".35" y2="1">
+          <stop stopColor="#19b989"/><stop offset="1" stopColor="#096044"/>
+        </linearGradient>
+        <clipPath id={id}><path className="liquid-surface" d={wave}/></clipPath>
+      </defs>
+      <path className="liquid-surface liquid-far" d={wave} fill="#8bdfc5"/>
+      <Icon x={24} y={24} size={52} strokeWidth={2}/>
+      {/* The submerged part of the icon stays legible as the waterline moves. */}
+      <g clipPath={`url(#${id})`}>
+        <rect width="100" height="100" fill={`url(#${id}-water)`}/>
+        <circle className="liquid-bubble" cx="19" cy="86" r="3"/>
+        <circle className="liquid-bubble" cx="81" cy="92" r="4"/>
+        <circle className="liquid-bubble" cx="72" cy="97" r="2"/>
+        <Icon x={24} y={24} size={52} strokeWidth={2} color="white"/>
+      </g>
+    </svg>
+  </span>;
+}
+
 export function ProgressNotification({operation}:{operation:OperationProgress}) {
   const {state, kind, review} = operation;
   const {title, label} = notificationCopy(operation);
   const active = state === 'working' && !review;
   const percent = active ? progressPercent(operation) : undefined;
-  const Icon = review ? GitCompare : state === 'error' ? CircleAlert : state === 'complete' ? CircleCheck :
-    kind === 'file' ? FileUp : CloudUpload;
+  const count = percent === undefined ? undefined :
+    `${operation.completed!.toLocaleString()} of ${operation.total!.toLocaleString()} ${operation.unit ?? 'steps'}`;
+  const Icon = review ? GitCompare : state === 'error' ? CircleAlert : CircleCheck;
   return <section className="upload-progress-item" data-state={review ? 'review' : state}>
-    <span className="progress-symbol" aria-hidden="true"><Icon size={23} strokeWidth={1.9}/></span>
+    {active
+      ? <LiquidProgress label={`${title} · ${label}`} percent={percent} count={count} file={kind==='file'}/>
+      : <span className="progress-symbol" aria-hidden="true"><Icon size={23} strokeWidth={1.9}/></span>}
     <div className="progress-copy" role={state === 'error' || review ? 'alert' : 'status'} aria-atomic="true">
       <strong>{title}</strong>
       <p>{label}</p>
+      {count && <small className="progress-count" aria-hidden="true">{count}</small>}
     </div>
     <div className="progress-meta">
       {active && (percent === undefined
@@ -52,16 +88,10 @@ export function ProgressNotification({operation}:{operation:OperationProgress}) 
       {state !== 'working' && <button className="progress-dismiss" type="button" aria-label={`Dismiss ${title}`}
         onClick={() => dismissProgress(operation.id)}><X size={17}/></button>}
     </div>
-    {active && <div className="progress-meter">
-      <div className="progress-track" role="progressbar" aria-label={`${title} · ${label}`}
-        aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
-        <span className={percent === undefined ? 'progress-sweep' : 'progress-fill'}
-          style={percent === undefined ? undefined : {width:`${percent}%`}}/>
-      </div>
-      {percent !== undefined && <small>
-        {operation.completed!.toLocaleString()} of {operation.total!.toLocaleString()} {operation.unit ?? 'steps'}
-      </small>}
-    </div>}
+    {active && <svg className="liquid-ripples" aria-hidden="true" viewBox="0 -10 100 26" preserveAspectRatio="none">
+      <path d={wave} fill="#e1f6ee"/>
+      <path d={wave} fill="#bce9d8"/>
+    </svg>}
     {review && <button type="button" className="progress-review" onClick={review}>
       Review Changes <ArrowUpRight size={15} aria-hidden="true"/>
     </button>}

@@ -59,6 +59,38 @@ test('waiting has elapsed time outside the status, no fake percent and no premat
   assert.match(text(),/Invoices.xlsx/);
 });
 
+test('the liquid level follows measured work and releases the level while waiting for the server',async()=>{
+  const bar=()=>root.root.findByProps({role:'progressbar'});
+  for(const [completed,percent] of [[0,0],[3,30],[8,80],[10,100]]){
+    await show({...working,completed,total:10,unit:'rows'});
+    assert.equal(bar().props['aria-valuenow'],percent);
+    assert.equal(bar().props.style?.['--waterline'],(100-percent)+'%');
+    assert.equal(bar().props['aria-valuetext'],completed+' of 10 rows');
+  }
+  await show(working);
+  assert.equal(bar().props.style?.['--waterline'],undefined);
+  assert.equal(bar().props['aria-valuetext'],undefined);
+  assert.equal(intervals.size,1);
+  await show({...working,state:'complete'});
+  assert.equal(root.root.findAllByProps({role:'progressbar'}).length,0);
+  assert.equal(intervals.size,0);
+});
+
+test('simultaneous transfers each clip the liquid to their own level',async()=>{
+  const cards=[1,2].map(id=>React.createElement(Notification,{key:id,operation:{
+    ...working,id,kind:'file',completed:id,total:4,unit:'files'
+  }}));
+  await act(async()=>{root=TestRenderer.create(React.createElement('aside',null,...cards));});
+  const bars=root.root.findAllByProps({role:'progressbar'});
+  assert.equal(bars.length,2);
+  const ids=bars.map((bar:any)=>bar.findByType('clipPath').props.id);
+  assert.notEqual(ids[0],ids[1]);
+  bars.forEach((bar:any,i:number)=>{
+    assert.equal(bar.findAllByProps({clipPath:'url(#'+ids[i]+')'}).length,1);
+    assert.equal(bar.props['aria-valuenow'],(i+1)*25);
+  });
+});
+
 test('review opens the pending decision and success clears its action and expires',async()=>{
   let approve!:()=>void,calls=0;
   const task=store.runProgress('Saving Records',async(report:any)=>{

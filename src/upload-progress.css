@@ -93,29 +93,65 @@
   padding: 0 7px;
 }
 .progress-meta .progress-percent { color: var(--progress-green); font-weight: 700; }
-.upload-progress-item .progress-meter { grid-column: 1 / -1; min-width: 0; }
-.upload-progress-item .progress-track {
-  height: 4px;
-  overflow: hidden;
-  background: #e4eee8;
-  border-radius: 10px;
+.upload-progress-item[data-state="working"] {
+  --gauge-size: 52px;
+  grid-template-columns: var(--gauge-size) minmax(0, 1fr);
+  padding-bottom: 24px;
 }
-.progress-track .progress-fill, .progress-track .progress-sweep {
+.upload-progress-item[data-state="working"] .progress-copy { padding-top: 3px; }
+.upload-progress-item[data-state="working"] .progress-meta { top: 19px; }
+.progress-liquid {
   display: block;
+  width: var(--gauge-size);
+  height: var(--gauge-size);
+  border-radius: 50%;
+  padding: 3px;
+  background: white;
+  color: #105b43;
+  box-shadow: inset 0 0 0 1px #b6ddcd, 0 2px 5px #13583e12;
+}
+.progress-liquid .liquid-glass {
+  display: block;
+  width: 100%;
   height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, #166348, #36a477);
+  overflow: hidden;
+  border-radius: 50%;
+  background: linear-gradient(#f2fbf7, #d3efe3);
 }
-.progress-track .progress-fill { transition: width 220ms ease-out; }
-/* The moving segment indicates activity only. Widths are measured for known totals. */
-.progress-track .progress-sweep {
-  width: 40%;
-  transform: translateX(75%);
-  animation: progress-travel 1.65s cubic-bezier(.48,0,.52,1) infinite alternate;
+.liquid-surface {
+  transform-box: view-box;
+  translate: 0 var(--waterline, 50%);
+  transition: translate 420ms cubic-bezier(.2,.7,.3,1);
+  animation: liquid-drift 2.8s linear infinite;
 }
-.upload-progress-item .progress-meter small {
+.liquid-surface.liquid-far { animation-duration: 4.1s; animation-direction: reverse; }
+/* A server wait has no measurable total. Keep the tide cycling below full. */
+.progress-liquid:not([aria-valuenow]) .liquid-surface {
+  animation: liquid-drift 2.8s linear infinite, liquid-tide 3.8s ease-in-out infinite;
+}
+.progress-liquid:not([aria-valuenow]) .liquid-far {
+  animation-duration: 4.1s, 3.8s;
+  animation-direction: reverse, normal;
+}
+.progress-liquid[aria-valuenow="0"] .liquid-surface { translate: 0 110%; }
+.progress-liquid[aria-valuenow="100"] .liquid-surface { translate: 0 -10%; }
+.liquid-bubble { fill: #fff; opacity: 0; animation: liquid-rise 2.6s ease-in infinite; }
+.liquid-bubble:nth-of-type(2) { animation-delay: -1.3s; }
+.liquid-bubble:nth-of-type(3) { animation-delay: -1s; }
+.liquid-ripples {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 17px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.liquid-ripples path { transform-box: view-box; animation: liquid-drift 8s linear infinite reverse; }
+.liquid-ripples path + path { translate: 0 24%; animation: liquid-drift 5.5s linear -1s infinite; }
+.upload-progress-item .progress-count {
   display: block;
-  margin-top: 7px;
+  margin-top: 3px;
   color: #52655e;
   font-variant-numeric: tabular-nums;
   font-size: 11.5px;
@@ -175,6 +211,9 @@
     bottom: calc(82px + env(safe-area-inset-bottom, 0px));
   }
   .upload-progress-item { padding-block: 15px; grid-template-columns: 36px minmax(0, 1fr); gap: 12px 10px; }
+  .upload-progress-item[data-state="working"] { --gauge-size: 44px; padding-bottom: 21px; }
+  .upload-progress-item[data-state="working"] .progress-copy { padding-top: 0; }
+  .upload-progress-item[data-state="working"] .progress-meta { top: 14px; }
   .upload-progress-item .progress-symbol { width: 36px; height: 36px; border-radius: 11px; }
   .upload-progress-item .progress-meta { top: 14px; }
   .upload-progress-panel .progress-dismiss { width: 36px; height: 36px; }
@@ -187,15 +226,28 @@
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }
-@keyframes progress-travel {
-  from { transform: translateX(0); }
-  to { transform: translateX(150%); }
+@keyframes liquid-drift {
+  to { transform: translateX(-100%); }
+}
+@keyframes liquid-tide {
+  0%, 100% { translate: 0 72%; }
+  50% { translate: 0 30%; }
+}
+@keyframes liquid-rise {
+  0% { opacity: 0; transform: translateY(0); }
+  25% { opacity: .6; }
+  100% { opacity: 0; transform: translateY(-48px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .upload-progress-panel, .progress-track .progress-sweep { animation: none; }
-  .progress-track .progress-fill { transition: none; }
+  .upload-progress-panel, .upload-progress-panel .liquid-surface,
+  .upload-progress-panel .progress-liquid:not([aria-valuenow]) .liquid-surface,
+  .upload-progress-panel .liquid-bubble, .upload-progress-panel .liquid-ripples path {
+    animation: none;
+    transition: none;
+  }
 }
 @media (forced-colors: active) {
-  .upload-progress-item .progress-track { outline: 1px solid CanvasText; }
-  .progress-track .progress-fill, .progress-track .progress-sweep { background: Highlight; forced-color-adjust: none; }
+  .progress-liquid { outline: 1px solid CanvasText; }
+  .progress-liquid .liquid-glass { forced-color-adjust: none; }
+  .liquid-ripples { display: none; }
 }
