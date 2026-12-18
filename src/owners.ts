@@ -107,7 +107,14 @@ export function applyOwnerChange(snapshot:Snapshot,c:OwnerChange,batch:Change[]=
  const transfer=prepareOwnerTransfer(snapshot,c,batch);
  const existingIndex=c.transferId===undefined?-1:(snapshot.ownerTransfers??[]).findIndex(t=>t.id===c.transferId);
  if(existingIndex>=0&&snapshot.ownerTransfers![existingIndex]===transfer)return;
- for(const a of c.allocations)snapshot.months.find(m=>m.id===(a.monthId??c.monthId))!.properties.find(p=>p.id===a.propertyId)!.payments.push({id:crypto.randomUUID(),type:'Owner',amountCents:a.amountCents,payoutDate:'',bundleCents:null,bankDetails:'Checking '+transfer.account,bankDate:transfer.date,bankCents:a.amountCents,verifiedBySystem:true,verifiedByDaisy:false});
+ for(const a of c.allocations){
+  const month=snapshot.months.find(m=>m.id===(a.monthId??c.monthId))!;
+  const property=month.properties.find(p=>p.id===a.propertyId)!;
+  property.payments.push({
+   id:crypto.randomUUID(),type:'Owner',amountCents:a.amountCents,payoutDate:'',bundleCents:transfer.amountCents,
+   bankDetails:'Checking '+transfer.account,bankDate:transfer.date,bankCents:a.amountCents,verifiedBySystem:true,verifiedByDaisy:false,
+  });
+ }
  if(existingIndex>=0)snapshot.ownerTransfers![existingIndex]=transfer;else(snapshot.ownerTransfers??=[]).push(transfer);
 }
 // Count distinct subsets (capped at two); never choose arbitrarily between exact matches.

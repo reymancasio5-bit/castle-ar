@@ -1,3 +1,4 @@
-// Paste the deployed Apps Script Web App /exec URL here for all visitors.
-// This URL is public configuration, not a secret. Do not add OAuth tokens.
+// Set n8nWebhookUrl below to the production POST webhook after publishing the workflow.
+// The Apps Script URL is used only while n8nWebhookUrl is empty. Never add tokens here.
 window.CASTLE_CONFIG = { appsScriptUrl: 'https://script.google.com/macros/s/AKfycbwTakFe1ZrFd5KbQdhp_XNuyjuS_gLxFoB9kV1jtDCKHN8q9rgkqJXPiVs8FNsacsU/exec' };
+window.CASTLE_CONFIG.n8nWebhookUrl = 'https://hee-muscleless-audrina.ngrok-free.dev/webhook/castle-monthly-ar';

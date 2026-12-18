@@ -39,6 +39,7 @@ async function allocateOctober(root:any){
 test('partial owner payment saves applied rows and shows an automatic unallocated-credit note',async()=>withImport(async(root,upload,submitted)=>{
  await upload();await allocateOctober(root);
  const save=button(root,'Save 2 Payment Rows');assert.equal(save.props.disabled,false);
+ assert.match(text(root.toJSON()),/Bundle Amount[^]*1,088\.56[^]*for reference/i);
  assert.match(text(root.toJSON()),/Unallocated[^]*884\.84/);
  assert.match(text(root.toJSON()),/Transaction Note[^]*Received USD 1,088\.56[^]*allocated USD 203\.72[^]*unallocated USD 884\.84/);
  await act(async()=>save.props.onClick());
@@ -47,6 +48,7 @@ test('partial owner payment saves applied rows and shows an automatic unallocate
  const state:any=base();applyOwnerChange(state,submitted()[0]);
  assert.equal(state.ownerTransfers.length,1);assert.match(state.ownerTransfers[0].note,/unallocated USD 884\.84/);
  assert.deepEqual(state.months[0].properties.map((p:any)=>p.payments[0].amountCents),[8781,11591]);
+ assert.deepEqual(state.months[0].properties.map((p:any)=>p.payments[0].bundleCents),[108856,108856]);
 }));
 
 test('four-digit owner accounts save partial allocations with their remaining-credit note',async()=>withImport(async(root,upload,submitted)=>{

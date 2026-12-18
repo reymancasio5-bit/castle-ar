@@ -11,10 +11,10 @@ import './interactions.css';
 import './motion.css';
 import './filter-controls.css';
 import './dropdown-icons.css';
-declare global { interface Window { CASTLE_CONFIG?: { appsScriptUrl?:string } } }
+declare global { interface Window { CASTLE_CONFIG?: { n8nWebhookUrl?:string; appsScriptUrl?:string } } }
 function storedEndpoint(){
  if(import.meta.env.DEV && new URLSearchParams(window.location.search).get('preview')==='1') return '';
- const publishedEndpoint=window.CASTLE_CONFIG?.appsScriptUrl?.trim();
+ const publishedEndpoint=window.CASTLE_CONFIG?.n8nWebhookUrl?.trim()||window.CASTLE_CONFIG?.appsScriptUrl?.trim();
  if(publishedEndpoint) return publishedEndpoint;
  try{return localStorage.getItem('castle-apps-script-url')||''}catch{return ''}
 }

@@ -1328,8 +1328,15 @@ test('owner profiles and split transfers persist atomically with global duplicat
  const transfer={kind:'importOwnerTransfer',ownerId:owner.id,monthId:'0',account:'1234',accountIdentity:'10001234',currency:'CAD',date:'2026-11-04',reference:'REF123',source:'statement.pdf',bankName:'John Owner',amountCents:30000,allocations:[{propertyId:'0:4',amountCents:10000},{propertyId:'0:12',amountCents:20000}]};
  const saved=app.post({requestId:'owners-split-first',revision:before.revision,changes:[{kind:'saveOwner',owner},transfer]});assert.equal(saved.ok,true,saved.error?.message);
  assert.equal(saved.snapshot.owners[0].active,false);assert.equal(saved.snapshot.ownerTransfers.length,1);assert.equal(saved.snapshot.ownerTransfers[0].allocations[0].propertyName,owner.propertyNames[0]);
- const paid=saved.snapshot.months[0].properties[0].payments.at(-1);assert.equal(paid.type,'Owner');assert.equal(paid.amountCents,10000);assert.equal(paid.bankCents,10000);assert.equal(paid.bankDate,'2026-11-04');assert.equal(paid.bankDetails,'Checking 1234');assert.equal(paid.bundleCents,null);assert.equal(paid.verifiedBySystem,true);assert.equal(paid.verifiedByDaisy,false);
- assert.match(String(app.state.formulas[10][3]),/SUM/);
+ const properties=app.read().snapshot.months[0].properties;
+ transfer.allocations.forEach((allocation,i)=>{
+  const paid=properties[i].payments.at(-1);
+  assert.equal(paid.type,'Owner');assert.equal(paid.amountCents,allocation.amountCents);assert.equal(paid.bankCents,allocation.amountCents);
+  assert.equal(paid.bankDate,transfer.date);assert.equal(paid.bankDetails,'Checking 1234');assert.equal(paid.bundleCents,transfer.amountCents);
+  assert.equal(paid.verifiedBySystem,true);assert.equal(paid.verifiedByDaisy,false);
+ });
+ assert.deepEqual(properties[2].payments.map((p:any)=>p.bundleCents),before.months[0].properties[2].payments.map((p:any)=>p.bundleCents));
+ assert.match(String(app.state.formulas[10][3]),/SUM/);assert.doesNotMatch(String(app.state.formulas[10][3]),/F\d/);
  const duplicate=app.post({requestId:'owners-duplicate',revision:saved.snapshot.revision,changes:[{...transfer,date:'2026-11-05',account:' 1234 ',reference:'ref123'}]});assert.equal(duplicate.ok,false);assert.match(duplicate.error.message,/already|duplicate/i);assert.equal(app.batches.length,1);
 });
 
@@ -1629,6 +1636,7 @@ test('partial owner receipt retains unallocated funds, resumes across months, an
  assert.match(receipt.note,/\[Nov, 2026\]/);assert.match(receipt.note,/USD 87\.81/);assert.equal(receipt.note,ownerReceiptNote(receipt,first.snapshot.months));
  const initialPaid=first.snapshot.months.find((m:any)=>m.id==='0').properties.flatMap((p:any)=>p.payments).filter((p:any)=>p.type==='Owner'&&p.bankDate===transfer.date);
  assert.equal(initialPaid.reduce((n:number,p:any)=>n+p.amountCents,0),20372);
+ assert.deepEqual(initialPaid.map((p:any)=>p.bundleCents),[108856,108856]);
  const resume={...transfer,monthId:'77',source:'another-export.xlsx',description:'New export description',transferId:receipt.id,priorAllocatedCents:20372,allocations:[{propertyId:'77:4',monthId:'77',amountCents:10000}]};
  const second=app.post({requestId:'partial-owner-next',revision:first.snapshot.revision,changes:[resume]});assert.equal(second.ok,true,second.error?.message);
  const updated=second.snapshot.ownerTransfers[0];assert.equal(second.snapshot.ownerTransfers.length,1);assert.equal(updated.source,transfer.source);assert.equal(updated.description,transfer.description);assert.equal(updated.monthId,'0');assert.equal(updated.allocations.length,3);
@@ -1639,6 +1647,8 @@ test('partial owner receipt retains unallocated funds, resumes across months, an
  const october=replay.snapshot.months.find((m:any)=>m.id==='77'),topUp={...resume,priorAllocatedCents:30372,allocations:[{propertyId:october.properties[0].id,monthId:'77',amountCents:1000}]};
  const third=app.post({requestId:'partial-owner-topup',revision:replay.snapshot.revision,changes:[topUp]});assert.equal(third.ok,true,third.error?.message);
  assert.equal(third.snapshot.ownerTransfers[0].allocations.length,4);assert.equal(app.read().ok,true);assert.match(third.snapshot.ownerTransfers[0].note,/unallocated USD 774\.84/);
+ const topUps=third.snapshot.months.find((m:any)=>m.id==='77').properties[0].payments.slice(-2);
+ assert.deepEqual(topUps.map((p:any)=>[p.amountCents,p.bankCents,p.bundleCents]),[[10000,10000,108856],[1000,1000,108856]]);
 });
 
 test('partial owner receipt rejects stale, contradictory, duplicate and excessive allocations atomically',()=>{

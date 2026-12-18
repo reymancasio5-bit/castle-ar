@@ -104,7 +104,7 @@ export function createExportSheets(snapshot: Snapshot, monthId: string) {
     ['Total expected', totalCents / 100], ['Payments recorded', paidCents / 100],
     ['Accounts receivable', (totalCents - paidCents) / 100], ['Snapshot updated', snapshot.updatedAt],
     ['Source spreadsheet', snapshot.spreadsheetUrl],
-    ['Note', 'Amounts use the source spreadsheet’s currency. Property totals repeat in the detail rows; use this summary for portfolio totals.'],
+    ['Note', 'Amounts use the source spreadsheet’s currency. Property totals and bundle amounts can repeat across rows. Use this summary for portfolio totals.'],
   ];
   return { month, records, summary, bundleRecords };
 }

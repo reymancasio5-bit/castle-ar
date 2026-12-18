@@ -27,6 +27,8 @@ test('remaining owner funds can be allocated in another month without mutating p
  const duplicate=matchOwnerDeposits([deposit(),deposit()],s.months[1],s.owners!,s.ownerTransfers!,s.months)[1];assert.equal(duplicate.duplicate,true);
  applyOwnerChange(s,resume(s));assert.deepEqual(prior,priorCopy);assert.equal(s.ownerTransfers!.length,1);assert.notEqual(s.ownerTransfers![0],prior);
  assert.equal(s.ownerTransfers![0].allocations.length,3);assert.equal(s.months[1].properties[0].payments.length,1);assert.match(s.ownerTransfers![0].note??'',/unallocated USD 0\.00/);
+ const payments=s.months.flatMap(m=>m.properties.flatMap(p=>p.payments));
+ assert.deepEqual(payments.map(p=>[p.amountCents,p.bankCents,p.bundleCents]),[[8781,8781,108856],[11591,11591,108856],[88484,88484,108856]]);
  assert.equal(matchOwnerDeposits([deposit()],s.months[1],s.owners!,s.ownerTransfers!,s.months)[0].duplicate,true);
 });
 

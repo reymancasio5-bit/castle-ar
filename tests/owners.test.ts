@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {applyOwnerChange,matchOwnerDeposits,ownerKey,transferKey,ownerDepositSkipped} from '../src/owners.ts';
 import {createPreviewApi} from '../src/preview-api.ts';
 import type {Snapshot,OwnerChange,PropertyOwner} from '../src/types.ts';
-import {balance} from '../src/domain.ts';
+import {balance,systemStatus} from '../src/domain.ts';
+import {createExportSheets} from '../src/excel.ts';
+import {bankReport} from '../src/bank-details.ts';
 const owner:PropertyOwner={id:'o',name:'Jane',bankName:'Jane Smith',email:'',notes:'',active:true,propertyNames:[' House ','Other']};
 const snapshot=():Snapshot=>({revision:'1',updatedAt:'',spreadsheetUrl:'',owners:[structuredClone(owner)],ownerTransfers:[],months:[{id:'m',label:'Month',month:'2026-09',properties:[{id:'p',name:'House',manager:'',totalCents:10000,payments:[]},{id:'q',name:'Other',manager:'',totalCents:20000,payments:[]}]}]});
 const change=():Extract<OwnerChange,{kind:'importOwnerTransfer'}>=>({kind:'importOwnerTransfer',ownerId:'o',monthId:'m',account:'5864',accountIdentity:'10005864',currency:'CAD' as const,date:'2026-09-09',reference:'CA123456',source:'bank.pdf',bankName:'Jane Smith',amountCents:10000,allocations:[{propertyId:'p',amountCents:10000}]});
@@ -41,6 +43,7 @@ test('a unique exact combination splits the deposit and reserves those balances 
  assert.deepEqual(rows[1].allocations,[]);
  applyOwnerChange(s,{...change(),amountCents:30000,allocations:rows[0].allocations});
  assert.deepEqual(s.months[0].properties.map(balance),[0,0]);
+ assert.deepEqual(s.months[0].properties.map(p=>p.payments[0].bundleCents),[30000,30000]);
 });
 test('exact subset matching leaves unrelated balances untouched and rejects one-cent mismatches',()=>{
  const s=snapshot();s.owners![0].propertyNames.push('Third');
@@ -67,6 +70,7 @@ test('owner fee settlement clears 23.11 without verifying the landlord Airbnb pa
  const row=matchOwnerDeposits([{...deposit(),account:'7524',accountIdentity:'10007524',amountCents:2311}],s.months[0],s.owners!,[])[0];
  applyOwnerChange(s,{...change(),account:'7524',accountIdentity:'10007524',amountCents:2311,allocations:row.allocations});
  assert.equal(balance(p),0);assert.deepEqual(p.payments[0],before);
+ assert.equal(p.payments[1].bundleCents,2311);
 });
 
 test('one bulk transfer settles the same property across months with one duplicate identity',()=>{
@@ -93,6 +97,30 @@ test('unique exact outstanding matches once; inactive, ambiguous, missing refs a
  assert.equal(matchOwnerDeposits([deposit('')],s.months[0],s.owners!,[])[0].allocations.length,0);
  assert.equal(matchOwnerDeposits([deposit(),deposit()],s.months[0],s.owners!,[])[1].duplicate,true);
 });
-test('safe splits create verified Owner rows with no bundle and a persistent dedup ledger',()=>{const s=snapshot(),c=change();c.allocations=[{propertyId:'p',amountCents:4000},{propertyId:'q',amountCents:6000}];applyOwnerChange(s,c);assert.equal(s.ownerTransfers!.length,1);assert.deepEqual(s.months[0].properties.map(p=>[p.payments[0].amountCents,p.payments[0].bankCents,p.payments[0].bundleCents,p.payments[0].type,p.payments[0].verifiedBySystem,p.payments[0].verifiedByDaisy]),[[4000,4000,null,'Owner',true,false],[6000,6000,null,'Owner',true,false]]);assert.throws(()=>applyOwnerChange(s,{...c,amountCents:20000}),/already|duplicate/i);});
+test('manual splits repeat the full owner deposit for reference and count only allocations in balances and reports',()=>{
+ const s=snapshot(),c=change();
+ c.allocations=[{propertyId:'p',amountCents:4000},{propertyId:'q',amountCents:6000}];
+ applyOwnerChange(s,c);
+ assert.equal(s.ownerTransfers!.length,1);
+ const month=s.months[0],payments=month.properties.flatMap(p=>p.payments);
+ assert.deepEqual(payments.map(p=>[p.amountCents,p.bankCents,p.bundleCents,p.type,p.verifiedBySystem,p.verifiedByDaisy,systemStatus(p)]),[
+  [4000,4000,10000,'Owner',true,false,'Matched'],
+  [6000,6000,10000,'Owner',true,false,'Matched'],
+ ]);
+ assert.deepEqual(month.properties.map(balance),[6000,14000]);
+ assert.equal(bankReport(month,null).total,100);
+ const {records,summary}=createExportSheets(s,month.id);
+ assert.deepEqual(records.map(row=>[row['Payment amount'],row['Bank amount'],row['Bundled payment']]),[[40,40,100],[60,60,100]]);
+ assert.equal(summary.find(row=>row[0]==='Payments recorded')?.[1],100);
+ assert.equal(summary.find(row=>row[0]==='Accounts receivable')?.[1],200);
+ assert.throws(()=>applyOwnerChange(s,{...c,amountCents:20000}),/already|duplicate/i);
+});
+test('separate receipts from the same owner keep independent bundle amounts',()=>{
+ const s=snapshot();
+ applyOwnerChange(s,change());
+ applyOwnerChange(s,{...change(),reference:'SECOND',amountCents:5000,allocations:[{propertyId:'p',amountCents:1000},{propertyId:'q',amountCents:4000}]});
+ assert.deepEqual(s.months[0].properties.map(p=>p.payments.map(r=>r.bundleCents)),[[10000,5000],[5000]]);
+ assert.equal(bankReport(s.months[0],null).total,150);
+});
 test('invalid allocations and malformed profiles never mutate a snapshot',()=>{for(const mutate of [(c:ReturnType<typeof change>)=>c.allocations[0].amountCents=10001,(c:ReturnType<typeof change>)=>c.allocations[0].propertyId='missing',(c:ReturnType<typeof change>)=>c.reference='',(c:ReturnType<typeof change>)=>c.date='2026-02-30']){const s=snapshot(),before=structuredClone(s),c=change();mutate(c);assert.throws(()=>applyOwnerChange(s,c));assert.deepEqual(s,before);}const s=snapshot();assert.throws(()=>applyOwnerChange(s,{kind:'saveOwner',owner:{...owner,bankName:'=bad'}}));});
 test('preview supports owner schema and rolls back whole failed saves',async()=>{const api=createPreviewApi(),s=await api.read();assert.equal(s.ownerSchema,1);assert.deepEqual(s.owners,[]);await assert.rejects(api.save(s.revision,[{kind:'saveOwner',owner},{...change(),monthId:'missing'}]));assert.deepEqual(await api.read(),s);const saved=await api.save(s.revision,[{kind:'saveOwner',owner}]);assert.deepEqual(saved.owners![0].propertyNames,['House','Other']);});

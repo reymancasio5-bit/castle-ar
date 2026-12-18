@@ -5,6 +5,7 @@
     "type": "module",
     "scripts": {
         "dev": "vite --host 127.0.0.1",
+        "workflow": "node n8n/build.mjs",
         "build": "tsc --noEmit && vite build",
         "preview": "vite preview --host 127.0.0.1",
         "test": "node --experimental-strip-types --test tests/*.test.ts",

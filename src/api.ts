@@ -4,9 +4,15 @@ import {runProgress,type Progress,type ReportProgress} from './operation-progres
 type Reply = {ok:boolean; snapshot?:Snapshot; assistant?:AssistantReply; progress?:string; saveProgress?:Progress; pending?:boolean; error?:{code:string;message:string}};
 type Payload = {requestId:string; revision:string; changes:Change[]} | (AssistantRequest & {requestId:string;operation:'assistant'});
 type Transport = {get:(params:Record<string,string>)=>Promise<Reply>;post:(payload:Payload)=>()=>void;pause:(ms:number)=>Promise<void>};
+function isWebhook(url:URL) {
+ return /\/(webhook|webhook-test)\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*\/?$/.test(url.pathname);
+}
 export function validateEndpoint(input:string):string {
  const url=new URL(input.trim());
- if(url.protocol!=='https:' || url.hostname!=='script.google.com' || !/^\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url.pathname) || url.username || url.password) throw new Error('Use the deployed Google Apps Script URL ending in /exec.');
+ const script=url.origin==='https://script.google.com' && /^\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url.pathname);
+ const local=['localhost','127.0.0.1','[::1]'].includes(url.hostname);
+ const webhook=isWebhook(url) && (url.protocol==='https:' || (local && url.protocol==='http:'));
+ if(!(script||webhook) || url.username || url.password || url.search || url.hash) throw new Error('Use the n8n production webhook URL or the deployed Google Apps Script URL ending in /exec.');
  return url.origin+url.pathname;
 }
 function jsonp(endpoint:string, params:Record<string,string>):Promise<Reply> {
@@ -31,11 +37,60 @@ function submitForm(endpoint:string,payload:Payload) {
 }
 function checked(reply:Reply):Snapshot {
  if(!reply.ok) throw Object.assign(new Error(reply.error?.message || 'Google Sheets could not complete this request.'),{code:reply.error?.code});
- if(!reply.snapshot || !Array.isArray(reply.snapshot.months) || !reply.snapshot.revision) throw new Error('The Apps Script response is incomplete. Deploy the supplied Code.gs and try again.');
+ if(!reply.snapshot || !Array.isArray(reply.snapshot.months) || !reply.snapshot.revision) throw new Error('The Google Sheets connection returned an incomplete response. Check your deployment.');
  return reply.snapshot;
+}
+
+// A webhook answers the original POST directly. A dropped save response can
+// only be followed by read-only receipt lookups, never a repeat submission.
+function webhookApi(endpoint:string) {
+ async function request(body:Payload|{action:'read'}|{action:'status';requestId:string},timeout=60000):Promise<Reply>{
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),timeout);
+  try{
+   const response=await fetch(endpoint,{
+    method:'POST',body:new URLSearchParams({payload:JSON.stringify(body)}),
+    cache:'no-store',credentials:'omit',redirect:'error',signal:controller.signal
+   });
+   if(!response.ok)throw new Error();
+   const reply=await response.json();
+   if(typeof reply?.ok!=='boolean')throw new Error();
+   return reply;
+  }catch{
+   throw new Error('Unable to confirm a response from the n8n workflow. Check the webhook and connection.');
+  }finally{clearTimeout(timer);}
+ }
+ return {
+  read:async()=>checked(await request({action:'read'})),
+  save:async(revision:string,changes:Change[],onProgress?:ReportProgress)=>runProgress('Saving To Google Sheets',async report=>{
+   report({label:'Sending Data · Waiting For Server'});
+   const requestId=crypto.randomUUID(),deadline=Date.now()+7*60*1000;
+   let reply=await request({requestId,revision,changes}).catch(()=>undefined);
+   for(let attempt=0;(!reply||reply.pending||reply.error?.code==='WRITE_UNCONFIRMED') && Date.now()<deadline;attempt++){
+    report({label:'Waiting For Save Confirmation'});
+    await new Promise(resolve=>setTimeout(resolve,Math.min(1500*(attempt+1),15000)));
+    reply=await request({action:'status',requestId}).catch(()=>undefined);
+   }
+   if(!reply||reply.pending)throw new Error('Save was not confirmed. It may have completed. Check Google Sheets before retrying.');
+   const snapshot=checked(reply);
+   report({label:'Save Confirmed',completed:3,total:3,unit:'steps'});
+   return snapshot;
+  },onProgress),
+  assistant:async(requestBody:AssistantRequest,onProgress?:(label:string)=>void):Promise<AssistantReply>=>{
+   const send=async(report:ReportProgress)=>{
+    const label='Waiting For Castle Assistant';
+    report({label});onProgress?.(label);
+    const reply=await request({...requestBody,requestId:crypto.randomUUID(),operation:'assistant'},180000);
+    if(!reply.ok||typeof reply.assistant?.text!=='string')throw new Error(reply.error?.message||'Castle Assistant could not respond. Check the n8n deployment.');
+    return reply.assistant;
+   };
+   return requestBody.attachment?runProgress(`Sending Attachment: ${requestBody.attachment.name}`,send):send(()=>{});
+  }
+ };
 }
 export function createApi(input:string, transport?:Transport) {
  const endpoint=validateEndpoint(input);
+ if(isWebhook(new URL(endpoint)))return webhookApi(endpoint);
  const io=transport??{get:(p:Record<string,string>)=>jsonp(endpoint,p),post:(p:Payload)=>submitForm(endpoint,p),pause:(ms:number)=>new Promise<void>(r=>setTimeout(r,ms))};
  return {
   read:async()=>checked(await io.get({action:'read'})),

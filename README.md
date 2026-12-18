@@ -1,6 +1,14 @@
 # Castle Monthly AR
 
-A responsive, no-login accounts-receivable workspace. The interface runs on GitHub Pages; the existing Google Sheet is the shared database through Google Apps Script.
+A responsive, no-login accounts-receivable workspace. The interface runs on GitHub Pages. The n8n workflow reads and updates the existing shared Google Sheet directly. The previous Apps Script connection remains available during migration.
+
+## Connect through n8n
+
+Follow the [n8n setup and cutover guide](n8n/README.md). Import [Castle Monthly AR](n8n/castle-monthly-ar.json), connect your credentials, publish the workflow and set `n8nWebhookUrl` in [public/config.js](public/config.js) to its production POST URL. A configured n8n webhook takes priority. A failed request never switches to the other backend. The [sheet maintenance workflow](n8n/castle-sheet-maintenance.json) is optional.
+
+### Owner bank deposits
+
+After bank statement review and confirmation, each matched or selected owner payment shows the original **deposit total** in Payout Bundle Amount (F). The property payment (D) and Bank Received Amount (I) hold only that property's allocation. A 1,000.00 transfer split 600.00 and 400.00 shows 1,000.00 on both rows and reduces total AR by 1,000.00. Separate deposits from one owner stay separate. With partial allocations, the unallocated amount remains on the original receipt, and later allocations use the same full deposit indicator. Existing payment rows are unchanged.
 
 ## Run locally
 
@@ -15,9 +23,9 @@ On Windows PowerShell, use `npm.cmd` if script execution policy blocks `npm`.
 
 For local review without live writes, open `http://127.0.0.1:5173/?preview=1` after starting the dev server, then select Follow-ups. This override is available only in development and uses sample data.
 
-Without an Apps Script URL, the app opens a clearly labeled preview based on the reviewed spreadsheet. Preview edits are temporary and reset on reload. They do not update Google Sheets.
+Without a configured backend, the app opens a clearly labeled preview based on the reviewed spreadsheet. Preview edits are temporary and reset on reload. They do not update Google Sheets.
 
-## Connect the shared database
+## Legacy Apps Script connection
 
 1. Open [the supplied spreadsheet](https://docs.google.com/spreadsheets/d/1EGS6cj8WKfUlH8ayk5cXaB9KW53xu7vEbl4oboAJxPY/edit).
 2. Select **Extensions → Apps Script**. Paste `apps-script/Code.gs` into the script editor, replacing its empty starter function. The spreadsheet ID is already set. This is the single maintained script, including the embedded Castle Assistant. Remove any old separate Assistant.gs from the Apps Script project to avoid duplicate functions.
@@ -92,7 +100,7 @@ Wells Fargo PDF imports support incoming **Zelle From** owner payments and ident
 - Export a numeric Excel summary plus detailed payment rows.
 - Reject stale edits instead of overwriting changes made since opening an editor.
 
-System verification is an explicit application rule: a payout bundle amount and bank amount must both exist and match. Missing amounts stay Pending. A zero is an actual value. Manual verification by Daisy is separate. The source originally left both verification columns empty.
+System verification for imported bank receipts uses the matched allocation. A split payment can be Matched when its payment and bank share agree even if its bundle amount is larger. For unverified legacy rows, the app compares the bundle and bank amounts when both exist. Missing amounts stay Pending. A zero is an actual value. Manual verification by Daisy is separate.
 
 AR = expected total minus the recorded Airbnb, Vrbo, and owner payments. Bank receipts are tracked separately and do not subtract a second time. The source does not specify currency, so amounts are shown without inventing a currency symbol.
 

@@ -1,5 +1,7 @@
 # Castle Assistant setup
 
+For n8n, connect an OpenAI credential to **Ask OpenAI** and follow the [n8n setup guide](../n8n/README.md). The Apps Script configuration below applies only to the legacy deployment.
+
 The local code includes the assistant panel, app-specific instructions, record queries, reports and reviewed edits. It is not deployed automatically. No API key is included in this project.
 
 ## Local preview
