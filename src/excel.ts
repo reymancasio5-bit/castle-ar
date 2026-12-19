@@ -1,5 +1,5 @@
 import {runProgress,readFileBytes,yieldToBrowser,type ReportProgress} from './operation-progress.ts';
-import {balance, overpaid, portfolioTotals, systemStatus} from './domain.ts';
+import {portfolioTotals, propertyAmounts, systemStatus} from './domain.ts';
 import {bankReport} from './bank-details.ts';
 import type { Snapshot } from './types.ts';
 import type { ImportCell, ImportSheet } from './import.ts';
@@ -85,11 +85,11 @@ export function createExportSheets(snapshot: Snapshot, monthId: string) {
   const records: Record<string, unknown>[] = [];
   const arProperties = month.properties.filter(property => !property.bundleOnly);
   const totals = portfolioTotals(arProperties);
-  const hasLandlordAmounts = arProperties.some(property => property.payToLandlordCents);
   const bundleRecords = month.properties.filter(property => property.bundleOnly).flatMap(property => property.payments.map(payment => ({Month:month.label,Property:property.name,Manager:property.manager,'Received By':payment.receivedBy==='owner'?'Owner':'Castle','Airbnb payment':payment.amountCents === null ? null : payment.amountCents / 100,'Payout date':payment.payoutDate,'Bundle amount':payment.bundleCents === null ? null : payment.bundleCents / 100,'Bank Details':payment.bankDetails ?? '', 'Bank date':payment.bankDate,'Bank amount':payment.bankCents === null ? null : payment.bankCents / 100,'System check':systemStatus(payment),'Verified by Daisy':payment.verifiedByDaisy})));
   arProperties.forEach(property => {
     const firstRecord = records.length;
-    const base = { Month: month.label, Property: property.name, Manager: property.manager, Total: property.totalCents / 100, 'Accounts receivable': balance(property) / 100 };
+    const {difference, payToLandlord, airbnbReturned} = propertyAmounts(property);
+    const base = { Month: month.label, Property: property.name, Manager: property.manager, Total: property.totalCents / 100, 'Accounts receivable': Math.max(0, difference) / 100 };
     let airbnbIndex = 0;
     if (!property.payments.length) records.push({ ...base, 'Payment type': '', 'Received By':'', 'Payment amount': null, 'Payout date': '', 'Bundled payment': null, 'Bank Details': '', 'Bank date': '', 'Bank amount': null, 'Verified by Daisy': false });
     property.payments.forEach(payment => {
@@ -97,15 +97,19 @@ export function createExportSheets(snapshot: Snapshot, monthId: string) {
       records.push({ ...base, 'Payment type': label, 'Received By':payment.receivedBy==='owner'?'Owner':'Castle', 'Payment amount': payment.amountCents === null ? null : payment.amountCents / 100, 'Payout date': payment.payoutDate, 'Bundled payment': payment.bundleCents === null ? null : payment.bundleCents / 100, 'Bank Details': payment.bankDetails??'', 'Bank date': payment.bankDate, 'Bank amount': payment.bankCents === null ? null : payment.bankCents / 100, 'Verified by Daisy': payment.verifiedByDaisy });
     });
     // Show each listing's payout and credit once, keeping the optional landlord column in place.
-    if (hasLandlordAmounts) records[firstRecord]['Pay To Landlord'] = property.payToLandlordCents ? property.payToLandlordCents / 100 : null;
-    records[firstRecord].Overpaid = overpaid(property) / 100;
+    if (totals.payToLandlord) records[firstRecord]['Pay To Landlord'] = payToLandlord ? payToLandlord / 100 : null;
+    if (totals.airbnbReturned) records[firstRecord]['Airbnb Returned To Landlord'] = airbnbReturned / 100;
+    records[firstRecord].Overpaid = Math.max(0, -difference) / 100;
   });
   const summary: unknown[][] = [
     ['Castle Monthly AR', month.label], ['Properties', arProperties.length],
     ['Total expected', totals.total / 100], ['Payments recorded', totals.received / 100],
     ['Accounts receivable', totals.outstanding / 100], ['Overpaid', totals.excess / 100],
+    ['Airbnb returned to landlords', totals.airbnbReturned / 100],
+    ['Kept after Airbnb returns', (totals.received - totals.airbnbReturned) / 100],
     ['Snapshot updated', snapshot.updatedAt], ['Source spreadsheet', snapshot.spreadsheetUrl],
-    ['Overpayment policy', 'Payments recorded include overpayments. Each credit stays with its property.'],
+    ['Airbnb returns', 'Pay To Landlord includes Airbnb Returned To Landlord. Count the return only once.'],
+    ['Overpayment policy', 'Payments recorded are gross receipts. Overpaid excludes returned Airbnb excess.'],
     ['Note', 'Amounts use the source spreadsheet’s currency. Property totals and bundle amounts can repeat across rows. Use this summary for portfolio totals.'],
   ];
   return { month, records, summary, bundleRecords };
@@ -120,12 +124,12 @@ export function exportWorkbook(snapshot: Snapshot, monthId: string): void {
   xlsx.utils.book_append_sheet(workbook, bundles, 'Bundle Matching');
   const details = xlsx.utils.json_to_sheet(records);
   const summarySheet = xlsx.utils.aoa_to_sheet(summary);
-  details['!cols'] = [{ wch: 22 }, { wch: 32 }, { wch: 24 }, { wch: 18 }, { wch: 22 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 20 }, {wch:20}, {wch:20}, {wch:20}, {wch:20}];
-  summarySheet['!cols'] = [{ wch: 24 }, { wch: 85 }];
+  details['!cols'] = [{ wch: 22 }, { wch: 32 }, { wch: 24 }, { wch: 18 }, { wch: 22 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 20 }, {wch:20}, {wch:20}, {wch:20}, {wch:32}, {wch:20}];
+  summarySheet['!cols'] = [{ wch: 32 }, { wch: 85 }];
   for (const [address, cell] of Object.entries(details)) {
     if (!address.startsWith('!') && typeof cell === 'object' && cell !== null && 't' in cell && cell.t === 'n') (cell as SpreadsheetCell).z = '#,##0.00;[Red](#,##0.00)';
   }
-  for (const row of [3, 4, 5, 6]) {
+  for (const row of [3, 4, 5, 6, 7, 8]) {
     const cell = summarySheet[`B${row}`] as SpreadsheetCell | undefined;
     if (cell) cell.z = '#,##0.00;[Red](#,##0.00)';
   }

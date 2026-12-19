@@ -31,8 +31,8 @@ export default function CastleAssistant({snapshot,monthId,ask,onApply,onImport}:
    if(ask)answer=await ask({message:text,monthId,history,attachment:attached?.data,reportFormat},setProgress);
    else {
     const month=snapshot.months.find(m=>m.id===monthId),properties=(month?.properties??[]).filter(p=>!p.bundleOnly);
-    const {total:expected,received,outstanding,excess}=portfolioTotals(properties);
-    answer={text:`LOCAL DEMO — no AI request was made.\n\n${month?.label??'Selected month'}: ${properties.length} properties.\nExpected: ${money(expected)}\nReceived (column D): ${money(received)}\nOutstanding: ${money(outstanding)}\nOverpaid: ${money(excess)}\n\nLive answers, analysis, and edit proposals become available after your administrator configures the Apps Script assistant. This demo always shows the selected month summary.`};
+    const {total:expected,received,airbnbReturned,outstanding,excess}=portfolioTotals(properties);
+    answer={text:`LOCAL DEMO — no AI request was made.\n\n${month?.label??'Selected month'}: ${properties.length} properties.\nExpected: ${money(expected)}\nReceived (column D): ${money(received)}\nAirbnb returned to landlords: ${money(airbnbReturned)}\nKept by Castle after Airbnb returns: ${money(received - airbnbReturned)}\nOutstanding: ${money(outstanding)}\nOverpaid: ${money(excess)}\n\nLive answers, analysis, and edit proposals become available after your administrator configures the Apps Script assistant. This demo always shows the selected month summary.`};
    }
    if(!ask && /report/i.test(text)){
     const format=reportFormat??(/\bpdf\b/i.test(text)?'pdf':/\b(excel|xlsx)\b/i.test(text)?'xlsx':/\b(txt|plain text)\b/i.test(text)?'txt':undefined);

@@ -49,6 +49,48 @@ const headers = ['Account Manager', 'Property Name', '', 'Amount', 'Platform Pay
   'Payout Bundle Amount', 'Bank Details', 'Bank Received Time', 'Bank Received Amount',
   'Verify By System', 'Verify By Daisy'];
 const legacy = headers.filter(name => name !== 'Bank Details');
+const withLandlord = [...headers.slice(0, 4), 'Pay To Landlord', ...headers.slice(4)];
+
+test('n8n reads column E payouts and displaced dates without shifting the companion tab', () => {
+  const regular = grid(0, 'November 2026', [
+    withLandlord, ['Team A', 'Elm', 'Total Payment', 100, 90.78],
+    ['', '', 'Airbnb Payment', 25, '', serial('2026-11-01'), 72, 'Checking 5864',
+      serial('2026-11-02'), 25, true, false],
+    ['', '', 'AR', formula('=D2-D3', 75)]
+  ]);
+  const companion = grid(1, 'November 2026 - Bundle Matching', [
+    headers, ['Team A', 'Pine', 'Bundle Matching Only'],
+    ['', '', 'Vrbo Payment', 35, serial('2026-11-03'), 80, 'Savings 7524',
+      serial('2026-11-04'), 35, false, true],
+    ['', '', 'End Bundle Matching']
+  ]);
+  const {read, changes} = setup([regular, companion]);
+  const state = read();
+  assert.equal(state.properties['0:2'].property.payToLandlordCents, 9078);
+  assert.equal(state.properties['0:2'].property.sourceArCents, 7500);
+  assert.equal(state.properties['1:2'].property.payToLandlordCents, undefined);
+  assert.deepEqual({...state.payments['0:3'].payment}, {
+    id:'0:3', type:'Airbnb', amountCents:2500, payoutDate:'2026-11-01', bundleCents:7200,
+    bankDetails:'Checking 5864', bankDate:'2026-11-02', bankCents:2500, verifiedBySystem:true, verifiedByDaisy:false
+  });
+  assert.equal(state.payments['1:3'].payment.payoutDate, '2026-11-03');
+  assert.equal(state.payments['1:3'].payment.bankDetails, 'Savings 7524');
+  assert.equal(state.payments['1:3'].payment.verifiedByDaisy, true);
+  const requests = changes(['0:3','1:3'].map(paymentId => ({kind:'updatePayment', paymentId, fields:{payoutDate:'2026-11-05'}})));
+  const dates = requests.filter((r:any) => r.updateCells?.rows[0].values[0]?.userEnteredFormat?.numberFormat?.type === 'DATE');
+  assert.deepEqual(Array.from(dates,(r:any)=>r.updateCells.start.columnIndex), [5,4]);
+});
+
+test('n8n rejects mismatched landlord layouts within one monthly tab before writing', () => {
+  const missingLabel = withLandlord.map(name => name === 'Pay To Landlord' ? '' : name);
+  for (const badHeader of [headers, missingLabel]) {
+    const mixed = grid(0, 'November 2026', [
+      withLandlord, ['Team A', 'Elm', 'Total Payment', 100, 50], ['', '', 'AR', 100],
+      badHeader, ['Team A', 'Pine', 'Total Payment', 60], ['', '', 'AR', 60]
+    ]);
+    assert.throws(setup([mixed]).read, /layout|landlord|header/i);
+  }
+});
 
 test('n8n reads both monthly layouts, companion tabs and sparse physical row coordinates', () => {
   const monthly = grid(0, 'September 2026', [
@@ -143,10 +185,10 @@ test('n8n preserves formulas for conflicts and validation even when their result
   assert.throws(setup([grid(3, 'June 2026', [headers, ['Team A', 'Elm', 'Total Payment', error]])]).read, /numeric amount/);
 });
 
-test('n8n prepares owner payments from two monthly tabs with the same deposit indicator and separate allocations', () => {
+for (const shifted of [false,true]) test('n8n prepares owner payments with separate allocations and one deposit indicator across '+(shifted?'legacy and E landlord tabs':'two legacy tabs'), () => {
   const { changes } = setup([
     grid(0, 'September 2026', [headers, ['Team A', 'Elm', 'Total Payment', 10], ['', '', 'AR', 10]]),
-    grid(8, 'October 2026', [headers, ['Team B', 'Oak', 'Total Payment', 20], ['', '', 'AR', 20]]),
+    grid(8, 'October 2026', [shifted ? withLandlord : headers, ['Team B', 'Oak', 'Total Payment', 20], ['', '', 'AR', 20]]),
     grid(9, 'Property Owners', [
       ['id', 'name', 'bankName', 'email', 'notes', 'active', 'propertyNames'],
       ['o', 'Ada', 'ADA', '', '', true, '["Elm","Oak"]']
@@ -165,10 +207,15 @@ test('n8n prepares owner payments from two monthly tabs with the same deposit in
   assert.equal(rows.length, 2);
   for (const { start, rows: [{ values }] } of rows) {
     const share = start.sheetId === 0 ? 10 : 20;
+    const offset = shifted && start.sheetId === 8 ? 1 : 0;
     assert.equal(values[3].userEnteredValue.numberValue, share);
-    assert.equal(values[5].userEnteredValue.numberValue, 45);
-    assert.equal(values[8].userEnteredValue.numberValue, share);
-    assert.equal(values[9].userEnteredValue.boolValue, true);
+    if (offset) assert.equal(values[4].userEnteredValue, undefined);
+    assert.equal(values[5+offset].userEnteredValue.numberValue, 45);
+    assert.equal(values[8+offset].userEnteredValue.numberValue, share);
+    assert.equal(values[9+offset].userEnteredValue.boolValue, true);
+    const date = batch.find((r:any)=>r.updateCells?.start?.sheetId===start.sheetId &&
+      r.updateCells.start.rowIndex===start.rowIndex && r.updateCells.rows[0].values[0]?.userEnteredFormat?.numberFormat?.type==='DATE');
+    assert.equal(date.updateCells.start.columnIndex, 7+offset);
   }
 });
 

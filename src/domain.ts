@@ -14,9 +14,23 @@ export function parseMoney(value: unknown): number | null {
   return Object.is(cents, -0) ? 0 : cents;
 }
 export const money = (cents: number | null) => cents === null ? '—' : (cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-export const collected = (property: Property) => property.payments.reduce((sum, payment) => sum + (payment.receivedBy==='owner'?0:(payment.amountCents ?? 0)), 0);
+export function propertyAmounts(property: Property) {
+  let received = 0, airbnb = 0;
+  for (const payment of property.payments) {
+    if (payment.receivedBy === 'owner') continue;
+    received += payment.amountCents ?? 0;
+    if (payment.type === 'Airbnb') airbnb += payment.amountCents ?? 0;
+  }
+  // Return only Airbnb's own excess, capped by the actual excess after any reversals.
+  const airbnbReturned = property.bundleOnly ? 0 : Math.max(0, Math.min(airbnb, received) - Math.max(0, property.totalCents));
+  const retained = received - airbnbReturned;
+  // A manually recorded landlord total may already include the return.
+  const payToLandlord = property.bundleOnly ? 0 : Math.max(property.payToLandlordCents ?? 0, airbnbReturned);
+  return {received, airbnbReturned, retained, payToLandlord, difference: property.totalCents - retained};
+}
+export const collected = (property: Property) => propertyAmounts(property).received;
 // Keep the signed difference for allocation previews. A credit belongs to its property.
-export const netBalance = (property: Property) => property.totalCents - collected(property);
+export const netBalance = (property: Property) => propertyAmounts(property).difference;
 export const balance = (property: Property) => Math.max(0, netBalance(property));
 export const overpaid = (property: Property) => Math.max(0, -netBalance(property));
 
@@ -29,12 +43,15 @@ export function propertyStatus(property: Property) {
 
 export function portfolioTotals(properties: readonly Property[]) {
   let total = 0, received = 0, outstanding = 0, excess = 0, dueCount = 0, creditCount = 0;
+  let airbnbReturned = 0, payToLandlord = 0;
   for (const property of properties) {
     if (property.bundleOnly) continue;
-    const paid = collected(property);
+    const amounts = propertyAmounts(property);
     total += property.totalCents;
-    received += paid;
-    const difference = property.totalCents - paid;
+    received += amounts.received;
+    airbnbReturned += amounts.airbnbReturned;
+    payToLandlord += amounts.payToLandlord;
+    const difference = amounts.difference;
     if (difference > 0) {
       outstanding += difference;
       dueCount++;
@@ -46,6 +63,6 @@ export function portfolioTotals(properties: readonly Property[]) {
   // A small remaining receivable must not appear as 100% collected.
   const covered = Math.max(0, total - outstanding);
   const progress = !total ? 0 : !outstanding ? 100 : Math.min(99.99, Math.round(covered * 10000 / total) / 100);
-  return {total, received, outstanding, excess, dueCount, creditCount, covered, progress};
+  return {total, received, airbnbReturned, payToLandlord, outstanding, excess, dueCount, creditCount, covered, progress};
 }
 export const systemStatus = (payment: Payment): 'Matched' | 'Mismatch' | 'Pending' | 'Owner Received' => payment.receivedBy==='owner'?'Owner Received':payment.verifiedBySystem === false ? (payment.bankDate && payment.bankCents !== null ? 'Mismatch' : 'Pending') : payment.verifiedBySystem && payment.bankCents !== null && payment.bankDate && payment.bankCents === payment.amountCents ? 'Matched' : payment.bundleCents === null || payment.bankCents === null ? 'Pending' : payment.bundleCents === payment.bankCents ? 'Matched' : 'Mismatch';

@@ -50,6 +50,19 @@
 .property-table.with-landlord .bank-column { width: 13%; }
 .property-table.with-landlord .status-column { width: 12%; }
 .property-table.with-landlord .landlord-amount { text-align: right; }
+.landlord-return {
+  display: block; margin-top: 4px; color: #39715a; font-size: .9em;
+  font-weight: 600; white-space: normal; line-height: 1.35;
+}
+.mobile-bank-details .landlord-return { display: inline; }
+.legend-dot.returned { background: #39715a; }
+.drawer-summary > .drawer-return {
+  display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid #dfe4db; padding-top: 14px;
+}
+.drawer-return > div { display: grid; align-content: space-between; gap: 6px; }
+.drawer-return span { font-size: 12px; font-weight: 500; color: #526655; }
+.drawer-return strong { overflow-wrap: anywhere; }
 .property-table.with-landlord th.landlord-amount { white-space: normal; line-height: 1.3; }
 .property-table.with-landlord th:nth-child(7), .property-table.with-landlord td:nth-child(7) { text-align: center; }
 .landlord-field { display: grid; gap: 8px; }

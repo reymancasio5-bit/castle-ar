@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { workflows } from '../n8n/build.mjs';
 import { createApi, validateEndpoint } from '../src/api.ts';
-import { balance, systemStatus } from '../src/domain.ts';
+import { balance, propertyAmounts, systemStatus } from '../src/domain.ts';
 
 const generated = workflows();
 const main = generated['castle-monthly-ar.json'];
@@ -93,8 +93,10 @@ function apply(grid:any,plan:any) {
   }
 }
 
-test('Pay To Landlord survives a reload and never becomes a payment, AR or a bundle',()=>{
+for(const shifted of [false,true]) test('Pay To Landlord in '+(shifted?'E':'R')+' survives a reload and never becomes a payment, AR or a bundle',()=>{
   const grid=fixture();
+  const rows=grid.sheets[0].data[0].rowData;
+  if(shifted) rows[2].values.splice(4,0,cell('Pay To Landlord'));
   const read=()=>session().start({action:'read'},grid).reply.snapshot;
   const before=read(), existing=before.months[0].properties[0];
   assert.equal(before.payToLandlordSchema,1);
@@ -103,8 +105,13 @@ test('Pay To Landlord survives a reload and never becomes a payment, AR or a bun
   const edit={kind:'setPayToLandlord',propertyId:existing.id,amountCents:1200};
   const plan=save([add,edit],'save-landlord-amounts');
   assert.equal(plan.route,'write',plan.reply?.error?.message);
-  assert.equal(plan.batch.requests.filter((r:any)=>r.appendDimension?.dimension==='COLUMNS').length,1);
+  assert.equal(plan.batch.requests.filter((r:any)=>r.appendDimension?.dimension==='COLUMNS').length,shifted?0:1);
   apply(grid,plan);
+  const col=shifted?4:17;
+  assert.equal(rows[3].values[col].effectiveValue.numberValue,12);
+  assert.equal(rows[5].values[col].effectiveValue.stringValue,'Pay To Landlord');
+  assert.equal(rows[6].values[col].effectiveValue.numberValue,234.56);
+  assert.equal(rows[5].values[shifted?5:4].effectiveValue.stringValue,'Platform Payout Time');
   const after=read(),[elm,oak]=after.months[0].properties;
   assert.deepEqual(elm,{...existing,payToLandlordCents:1200});
   assert.equal(oak.payToLandlordCents,23456);
@@ -112,11 +119,84 @@ test('Pay To Landlord survives a reload and never becomes a payment, AR or a bun
   assert.deepEqual(oak.payments,[]);
   const clear=save([{...edit,amountCents:0}],'clear-landlord-amount');
   apply(grid,clear);
+  assert.equal(rows[2].values[col].effectiveValue.stringValue,'Pay To Landlord');
+  assert.equal(rows[3].values[col].effectiveValue,undefined);
   assert.deepEqual(read().months[0].properties[0],existing);
   assert.notEqual(after.revision,read().revision);
   assert.equal(read().months[0].properties[1].payToLandlordCents,23456);
   for(const changes of [[edit,edit],[{...edit,amountCents:-1}],[{...add,name:'Birch',payToLandlordCents:1.01}],[{...add,name:'Maple',bundleOnly:true}]]){
     assert.equal(save(changes,'invalid-landlord-amount').reply.error.code,'VALIDATION');
+  }
+});
+
+for(const shifted of [false,true]) test('Airbnb excess is recorded once in '+(shifted?'E':'R')+' and preserves the gross receipts on reload',()=>{
+  const grid=fixture(),rows=grid.sheets[0].data[0].rowData,col=shifted?4:17;
+  if(shifted) rows[2].values.splice(4,0,cell('Pay To Landlord'));
+  rows[3].values[1]=cell('Cedar Court');
+  rows[3].values[3]=cell(66.03);
+  rows[4].values[3]=cell(25.91);
+  rows.splice(4,0,{values:['','','Airbnb Payment',40.12].map(cell)});
+  const read=()=>session().start({action:'read'},grid).reply.snapshot;
+  const plan=session().start({requestId:'append-airbnb-return',revision:read().revision,changes:[
+    {kind:'appendPayments',propertyId:'0:4',payments:[
+      {type:'Airbnb',amountCents:3000,receivedBy:'castle'},
+      {type:'Airbnb',amountCents:18000,receivedBy:'owner'}
+    ]}
+  ]},grid);
+  assert.equal(plan.route,'write',plan.reply?.error?.message);
+  apply(grid,plan);
+  assert.ok(grid.sheets[0].properties.gridProperties.columnCount>col);
+  assert.equal(rows[2].values[col].effectiveValue.stringValue,'Pay To Landlord');
+  const formula=rows[3].values[col]?.userEnteredValue?.formulaValue;
+  assert.equal(formula,'=MAX(0,ROUND(MIN(SUMPRODUCT((TRIM(C5:C7)="Airbnb Payment")*ROUND(D5:D7*1,2)),SUMPRODUCT((TRIM(C5:C7)<>"Airbnb Owner Payout")*ROUND(D5:D7*1,2)))-MAX(0,ROUND(D4*1,2)),2))+N("Castle Airbnb return")');
+  // The mock Sheets API stores formulas but does not evaluate them.
+  rows[3].values[col].effectiveValue=cell(4.09).effectiveValue;
+  const property=read().months[0].properties[0];
+  assert.deepEqual(property.payments.map((p:any)=>p.amountCents),[4012,3000,18000]);
+  const amounts=propertyAmounts(property);
+  assert.equal(amounts.received,7012);
+  assert.equal(amounts.retained,6603);
+  assert.equal(amounts.airbnbReturned,409);
+  assert.equal(amounts.payToLandlord,409);
+  assert.equal(amounts.difference,0);
+  // An automatic return must not become a fixed manual amount after reloading.
+  const edit=session().start({requestId:'adjust-fee-after-return',revision:read().revision,changes:[
+    {kind:'setTotal',propertyId:property.id,amountCents:7012}
+  ]},grid);
+  assert.equal(edit.route,'write',edit.reply?.error?.message);
+  apply(grid,edit);
+  assert.equal(rows[3].values[col].userEnteredValue,undefined);
+  assert.equal(propertyAmounts(read().months[0].properties[0]).payToLandlord,0);
+});
+
+test('automatic Airbnb returns preserve manual landlord amounts, formulas and unrelated legacy cells',()=>{
+  for(const [col,value] of [[4,cell(2)],[4,cell(9.25)],[4,{...cell(''),userEnteredValue:{formulaValue:'=""'}}],[17,cell('unrelated')]] as const){
+    const grid=fixture(),rows=grid.sheets[0].data[0].rowData;
+    if(col===4) rows[2].values.splice(4,0,cell('Pay To Landlord'));
+    else grid.sheets[0].properties.gridProperties.columnCount=18;
+    rows[3].values[col]=value;
+    const before=session().start({action:'read'},grid).reply.snapshot;
+    const plan=session().start({requestId:'keep-existing-landlord',revision:before.revision,changes:[
+      {kind:'appendPayments',propertyId:'0:4',payments:[{type:'Airbnb',amountCents:15409}]}
+    ]},grid);
+    assert.equal(plan.route,'write',plan.reply?.error?.message);
+    apply(grid,plan);
+    assert.deepEqual(rows[3].values[col],value);
+    if(col===17) assert.equal(rows[2].values[col],undefined);
+  }
+});
+
+test('landlord edits protect column E formulas even if they calculate a blank or a valid dollar amount',()=>{
+  for(const amount of ['',24.95]){
+    const grid=fixture(),rows=grid.sheets[0].data[0].rowData;
+    rows[2].values.splice(4,0,cell('Pay To Landlord'));
+    rows[3].values[4]={...cell(amount),userEnteredValue:{formulaValue:amount===''?'=""':'=24.95'}};
+    const before=session().start({action:'read'},grid).reply.snapshot;
+    const plan=session().start({requestId:'protect-e-formula',revision:before.revision,changes:[
+      {kind:'setPayToLandlord',propertyId:before.months[0].properties[0].id,amountCents:12345}
+    ]},grid);
+    assert.equal(plan.route,'respond');
+    assert.equal(plan.reply.error.code,'CONFLICT');
   }
 });
 
@@ -256,6 +336,19 @@ test('optional maintenance separates scheduled A2 filters and manual formatting'
     assert.equal(plan.batch.requests.some((r:any)=>r.updateDimensionProperties?.properties?.hiddenByUser),mode==='trigger');
     assert.equal(plan.batch.requests.some((r:any)=>r.repeatCell),mode==='manual');
   }
+});
+test('monthly maintenance preserves numeric E payouts and formats F and I as dates through the new layout',()=>{
+  const server=session(maintenance),settings=server.run('Castle Settings',{},'manual');
+  const grid=fixture(),rows=grid.sheets[0].data[0].rowData;
+  rows[2].values.splice(4,0,cell('Pay To Landlord'));
+  rows[3].values[4]=cell(105.85);
+  const plan=server.run('Plan Maintenance',{...grid,spreadsheetId:settings.spreadsheetId},'manual');
+  const requests=plan.batch.requests;
+  assert.ok(requests.every((r:any)=>!r.updateCells&&!r.setDataValidation));
+  assert.ok(requests.some((r:any)=>r.updateBorders?.range.endColumnIndex===12));
+  const numbers=requests.map((r:any)=>r.repeatCell).filter((r:any)=>r?.cell.userEnteredFormat.numberFormat);
+  const typeAt=(col:number)=>numbers.findLast((r:any)=>r.range.startColumnIndex<=col&&col<r.range.endColumnIndex)?.cell.userEnteredFormat.numberFormat.type;
+  assert.deepEqual([4,5,6,8,9].map(typeAt),['NUMBER','DATE','NUMBER','DATE','NUMBER']);
 });
 test('web app accepts production or loopback webhooks and rejects credentials and insecure URLs',()=>{
   assert.equal(validateEndpoint(url),url);

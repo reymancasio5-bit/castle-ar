@@ -17,7 +17,7 @@ const steps = [
     title: "Record Incoming Payments",
     when: 'When a platform payout or owner payment is confirmed',
     who: "Account Manager",
-    how: <>Open the property’s Airbnb, Vrbo, or Owner payment row. Enter the <strong>Payment Amount</strong> and <strong>Payout Date</strong>, and add the <strong>Bundle Amount</strong> when available. Select <strong>Save Changes</strong>. The full payment appears in Collected. Any excess appears under <strong>Overpaid</strong> and stays with that property. Select <strong>Overpaid</strong> on the overview to review credits.</>,
+    how: <>Open the property’s Airbnb, Vrbo, or Owner payment row. Enter the <strong>Payment Amount</strong> and <strong>Payout Date</strong>, and add the <strong>Bundle Amount</strong> when available. Select <strong>Save Changes</strong>. Collected shows the full amount Castle received. If the month’s Airbnb receipts exceed the property’s fee, the app records the excess as already returned under <strong>Pay To Landlord</strong>. The app does not send money. Other credits appear under <strong>Overpaid</strong>.</>,
   },
   {
     title: "Follow up with the Owner",

@@ -8,13 +8,17 @@ Follow the [n8n setup and cutover guide](n8n/README.md). Import [Castle Monthly 
 
 ### Owner bank deposits
 
-After bank statement review and confirmation, each matched or selected owner payment shows the original **deposit total** in Payout Bundle Amount (F). The property payment (D) and Bank Received Amount (I) hold only that property's allocation. A 1,000.00 transfer split 600.00 and 400.00 shows 1,000.00 on both rows and reduces total AR by 1,000.00. Separate deposits from one owner stay separate. With partial allocations, the unallocated amount remains on the original receipt, and later allocations use the same full deposit indicator. Existing payment rows are unchanged.
+After bank statement review and confirmation, each matched or selected owner payment shows the original **deposit total** in Payout Bundle Amount (G on new monthly tabs). The property payment (D) and Bank Received Amount (J) hold only that property's allocation. A 1,000.00 transfer split 600.00 and 400.00 shows 1,000.00 on both rows and reduces total AR by 1,000.00. Separate deposits from one owner stay separate. With partial allocations, the unallocated amount remains on the original receipt, and later allocations use the same full deposit indicator. Existing payment rows are unchanged.
 
 ### Pay To Landlord
 
-Each regular monthly property supports an optional **Pay To Landlord** amount. The overview shows this outgoing amount separately, and the workbook export includes it once per property. It leaves expected amounts, collections, AR, bank verification and bundle totals unchanged. Clear the field or enter zero to remove it.
+For each regular monthly property, the app adds up Airbnb payments received by Castle. If they exceed the expected fee, Castle records the excess as **Returned To Landlord**. The return cannot exceed the property's overall excess after reversals. For example, Castle receives 70.12 against a 66.03 fee, keeps 66.03 and records 4.09 as returned. The property is **Paid** with zero outstanding and zero overpaid. This records a return without initiating or verifying a bank transfer.
 
-The app stores the amount in column R of that property's Total Payment row, under a **Pay To Landlord** header. The save stops if it would overwrite unrelated data or a formula there. Bundle Matching rows do not use this field. The UI displays the field when the connected backend advertises `payToLandlordSchema`.
+**Collected** and bank matching keep the full receipt. Direct-to-owner Airbnb payouts and Bundle Matching records are excluded. Owner and Vrbo credits still appear under **Overpaid**. The workbook shows **Airbnb Returned To Landlord** as the part of **Pay To Landlord** that was returned. Each amount appears only on the property's first payment row.
+
+**Pay To Landlord** is the total outgoing amount, including any Airbnb return. Enter a higher total if Castle paid the landlord more. Clearing the manual field restores the calculated amount. The app keeps any existing manual amount in the sheet and displays the larger of that amount and the return so the same return is counted once.
+
+The app calculates returns on existing records immediately, without writing to the sheet on read. When the fee, payment amount, type or recipient changes, or payments are imported or removed, the backend records eligible returns with a formula in the **Total Payment** row. It uses column E on new tabs or R on older tabs with Platform Payout Time in E. Only an empty cell or the app's own return formula can be updated automatically. Manual amounts, unrelated data and other formulas are preserved. Publish the rebuilt frontend and updated n8n workflow (or the updated Apps Script for legacy connections) to enable all changes.
 
 ## Run locally
 
@@ -108,7 +112,7 @@ Wells Fargo PDF imports support incoming **Zelle From** owner payments and ident
 
 System verification for imported bank receipts uses the matched allocation. A split payment can be Matched when its payment and bank share agree even if its bundle amount is larger. For unverified legacy rows, the app compares the bundle and bank amounts when both exist. Missing amounts stay Pending. A zero is an actual value. Manual verification by Daisy is separate.
 
-AR = expected total minus the recorded Airbnb, Vrbo, and owner payments. Bank receipts are tracked separately and do not subtract a second time. The source does not specify currency, so amounts are shown without inventing a currency symbol.
+Outstanding AR is the portion of the expected total still unpaid after Castle's receipts, with a minimum of zero. Overpaid includes only the credit remaining after Airbnb returns. Bank receipts are tracked separately and do not subtract a second time. The source does not specify currency, so amounts are shown without inventing a currency symbol.
 
 ## Property follow-ups
 
@@ -116,7 +120,9 @@ Each monthly property has a shared status: Not contacted, Contact attempted, Awa
 
 Attach up to three PNG, JPEG, or WebP screenshots (10 MB source limit each). Images are compressed in the browser to fit the sheet; inspect their previews before saving and crop dense screenshots for legibility. The app stores the current note and attachments, not an activity history. Replacing/removing an attachment removes it from the next saved record.
 
-**Deployment:** replace the bound Apps Script project with the latest `apps-script/Code.gs`, then deploy a new version of the existing web-app deployment. No new OAuth scopes are needed. Account manager writes to column A on the Total Payment row. Follow-up metadata is stored in the Status tab, one row per month sheet ID and property name: month, property, manager, status, note, timestamp, and three JSON-encoded image cells. The tab is created if absent; an existing empty tab is initialized. Existing K:P follow-ups remain readable and migrate together on the next follow-up save, in the same atomic batch that clears only recognized legacy cells. Existing Status records take precedence. Unrelated monthly columns are untouched. A populated Status tab with incompatible headers is rejected without overwriting it. Do not change record keys, headers, or image JSON manually. Property names must be unique within each month; payment row insertions do not change the link. Existing properties default to Not contacted until updated.
+**Deployment** requires the current n8n workflow or an updated Apps Script deployment using `apps-script/Code.gs`. No new OAuth scopes are needed. The backend writes the account manager to column A on the Total Payment row. Follow-up details live in the Status tab with one row per month sheet ID and property name. Each row holds the month, property, manager, status, note, timestamp and three JSON-encoded image cells. The backend creates or initializes the tab if needed.
+
+Existing follow-ups in the six columns after Verify By Daisy remain readable and migrate on the next follow-up save. The same batch clears only recognized legacy cells. Existing Status records take precedence. Unrelated monthly columns are untouched. A populated Status tab with incompatible headers is rejected without overwriting it. Do not change record keys, headers or image JSON manually. Property names must be unique within each month. Payment row insertions preserve the link. Existing properties default to Not contacted until updated.
 
 The no-login workspace shares notes and images with anyone who can access its public endpoint, just like the financial records. Save uses the existing revision checks and atomic Sheets batch. Unsaved follow-up edits keep navigation and filters disabled until Save or Cancel.
 
@@ -150,7 +156,26 @@ Airbnb is automatically recognized by Type, Amount, Paid out, Arriving by date, 
 
 Monthly tabs are recognized by names such as `Nov, 2026` or `November 2026`. Each property has a header, Total Payment row, payment rows, and AR formula row. The parser reads recognized monthly tabs and leaves unrelated tabs alone. Additional matching monthly tabs created in Google Sheets appear after Refresh. Extra payment rows of recognized types can be inserted in Sheets, provided their AR formula is maintained.
 
-New properties copy A:J cell formatting from the first existing property in their month, including borders, fonts, alignment, and number/date formats. Header, total, payment types, and AR rows are matched separately to support templates with extra payment rows. The new property's values, formulas, and Daisy checkboxes are saved in the same batch. This applies to future additions; existing blocks are not reformatted.
+New monthly tabs use the following layout. Each property block repeats the headers. The browser sends named fields and the backend maps those fields to the columns on each tab.
+
+| Field | New monthly tabs | Older tabs with Bank Details |
+| --- | --- | --- |
+| Account Manager | A | A |
+| Property Name | B | B |
+| Row type (blank header) | C | C |
+| Amount | D | D |
+| Pay To Landlord | E | R |
+| Platform Payout Time | F | E |
+| Payout Bundle Amount | G | F |
+| Bank Details | H | G |
+| Bank Received Time | I | H |
+| Bank Received Amount | J | I |
+| Verify By System | K | J |
+| Verify By Daisy | L | K |
+
+Tabs without Bank Details omit that column, so bank dates, bank amounts and verification fields sit one column earlier. Every property header on a tab must follow the same layout. A blank regular monthly tab receives the new layout on its first property save. Reading a tab leaves the columns in place.
+
+The app saves new properties, formatting, formulas and Daisy checkboxes in the same batch. Existing blocks retain their formatting.
 
 Original snapshot reviewed 2026-10-28:
 
@@ -207,7 +232,7 @@ Current page, reporting month, property filters/search, and selected manager/man
 
 Airbnb imports extract account labels such as "Checking 5864" from the Payout row's Details column (column K in the standard export). The recipient and currency suffix are excluded. Bank details follow each payout into its payment row, including multi-file imports. The import preview shows the extracted account. Re-importing the same amount/date/bundle fills missing bank details without duplicating the payment; differing known accounts are separate payments. Missing or unrecognized account text is shown as Not Specified.
 
-Monthly tabs with Bank Details in column G use H for Bank Received Time, I for Bank Received Amount, J for Verify By System and K for Verify By Daisy. Every property header in the tab must use this layout. Older tabs retain their existing column mapping; to import bank details into an older tab, insert G and label every property header Bank Details first. The script rejects bank-detail writes to the old layout rather than overwriting dates. Deploy the updated apps-script/Code.gs and publish the frontend before using this feature.
+Bank imports require **Bank Details** between **Payout Bundle Amount** and **Bank Received Time** on every property header. See [Spreadsheet structure](#spreadsheet-structure) for the column positions. The backend rejects bank-detail writes if the tab has no Bank Details column.
 
 Overview shows each property's distinct bank accounts. Bank Report (in the property table footer) downloads the selected month's payment records for all banks or multiple selected banks. The Excel workbook contains bank totals and filterable payment records, including an explicit Not Specified group. Bank totals sum recorded payments, not payout bundles or property balances. Existing overview filters do not limit the bank report.
 
@@ -227,9 +252,9 @@ For RBC exports, positive `CAD$` values supply the received amount and negative 
 
 Platform credits match account identity, currency, platform and exact bundle cents across properties in the selected month. Payout dates may differ from bank dates. Ambiguous groups and equal-value deposits require explicit payout selection. Selected rows cannot exceed the receipt's remaining value or belong to two deposits. Already recorded allocations are skipped, and conflicting receipt evidence is rejected. Owner credits use owner-name matching and allocation review; genuinely missing references remain unresolved until the user supplies an authentic source reference or skips the deposit.
 
-A revision-protected Apps Script action revalidates the account, currency and bundle, copies the current payment amount from D to I, writes the bank transaction date to H and TRUE to J, and records the receipt allocation atomically. It never modifies Daisy's K checkbox. Changes to evidence fields invalidate prior system verification but do not release receipt history for reuse. Direct Google Sheets edits require manual review.
+The backend revalidates the revision, account, currency and bundle. On new monthly tabs, it copies the current payment amount from D to J, writes the bank transaction date to I, sets K to TRUE and records the receipt allocation in the same batch. Daisy's L checkbox is unchanged. Older tabs use their corresponding headers. Changes to evidence fields invalidate prior system verification but do not release receipt history for reuse. Direct Google Sheets edits require manual review.
 
-**Deployment:** publish the frontend build and update the existing Apps Script web-app deployment to a new version containing `apps-script/Code.gs`. The importer requires `bankStatementSchema: 2` and `bankReceiptSchema: 1` with a receipt list before saving. Monthly tabs require Bank Details in G and bank fields in H/I/J/K; legacy monthly layouts cannot receive bank-statement reconciliation. See **Bank Import Accuracy And Deployment** below for ledger migration and record-editing constraints.
+**Deployment** requires the frontend build and the current n8n workflow or Apps Script web-app deployment. The importer checks for `bankStatementSchema: 2` and `bankReceiptSchema: 1` with a receipt list before saving. Monthly tabs must include Bank Details for bank-statement reconciliation. See **Bank Import Accuracy And Deployment** below for ledger migration and record-editing constraints.
 
 ### Editing and deleting records in the app
 

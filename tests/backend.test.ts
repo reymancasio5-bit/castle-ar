@@ -271,10 +271,24 @@ for(const withFilter of [false,true]) test(`imports and appends payments into an
  if(withFilter){app.state.data.push(row('AM FILTER','October, 2026'),row('Team A'));app.state.formulas.push(row(),row());}
  const before=app.read();assert.equal(before.ok,true,before.error?.message);
  assert.equal(before.snapshot.months.find((m:any)=>m.id==='0').label,'October 2026');assert.equal(app.batches.length,0);
- const imported=app.post({requestId:'october-first-import',revision:before.snapshot.revision,changes:[{kind:'addProperty',monthId:'0',name:'October House',manager:'TeamB',totalCents:10000,initialPayments:[{index:0,amountCents:2500,payoutDate:'2026-10-05',bundleCents:2500}]}]});
+ const imported=app.post({requestId:'october-first-import',revision:before.snapshot.revision,changes:[{
+  kind:'addProperty',monthId:'0',name:'October House',manager:'TeamB',totalCents:10000,
+  ...(withFilter?{payToLandlordCents:913}:{}),
+  initialPayments:[{index:0,amountCents:2500,payoutDate:'2026-10-05',bundleCents:2500,bankDetails:'Checking 5864'}]
+ }]});
  assert.equal(imported.ok,true,imported.error?.message);
  const october=imported.snapshot.months.find((m:any)=>m.id==='0');
  assert.equal(october.properties[0].payments[0].amountCents,2500);
+ const start=withFilter?2:0;
+ assert.deepEqual(app.state.data[start].slice(3,12),['Amount','Pay To Landlord','Platform Payout Time','Payout Bundle Amount','Bank Details','Bank Received Time','Bank Received Amount','Verify By System','Verify By Daisy']);
+ assert.deepEqual(app.state.data[start+1].slice(3,5),[100,withFilter?9.13:'']);
+ assert.deepEqual(app.state.data[start+2].slice(6,8),[25,'Checking 5864']);
+ assert.equal(october.properties[0].payments[0].payoutDate,'2026-10-05');
+ assert.equal(app.state.formats[start+1][4].numberFormat.type,'NUMBER');
+ assert.equal(app.state.formats[start+2][5].numberFormat.type,'DATE');
+ assert.equal(app.state.formats[start+2][8].numberFormat.type,'DATE');
+ assert.equal(app.state.validations[start+2][11].condition.type,'BOOLEAN');
+ assert.ok(app.state.maxColumns>=12);
  const appended=app.post({requestId:'october-next-import',revision:imported.snapshot.revision,changes:[{kind:'appendPayments',propertyId:october.properties[0].id,payments:[{type:'Airbnb',amountCents:1500}]}]});
  assert.equal(appended.ok,true,appended.error?.message);
  assert.equal(appended.snapshot.months.find((m:any)=>m.id==='0').properties[0].payments.length,2);
@@ -283,9 +297,38 @@ for(const withFilter of [false,true]) test(`imports and appends payments into an
  assert.equal(updated.ok,true,updated.error?.message);
  const property=updated.snapshot.months.find((m:any)=>m.id==='0').properties[0];
  assert.equal(property.followUp.note,'October follow-up');assert.equal(property.payments[0].verifiedByDaisy,true);
+ assert.equal(property.payToLandlordCents,withFilter?913:undefined);
+ assert.equal(property.sourceArCents,6000);
+ assert.equal(app.state.data[start+2][9],25);
+ assert.equal(app.state.data[start+2][11],true);
+ assert.equal(app.state.validations[start+3][11].condition.type,'BOOLEAN');
+ assert.equal(app.state.validations[start+3][9]?.condition,undefined,'J holds bank amounts');
+ for(const i of [start+2,start+3]){
+  assert.match(String(app.state.formulas[i][10]),new RegExp('ROUND\\(G'+(i+1)+',2\\)=ROUND\\(J'+(i+1)+',2\\)'));
+ }
  assert.deepEqual(app.tables.get(42)!.data,september);
  if(withFilter){assert.deepEqual(app.state.data.slice(0,2),[row('AM FILTER','October, 2026'),row('Team A')]);assert.equal(app.state.data[2][0],'Account Manager');}
  assert.ok(app.state.formulas.some(r=>String(r[3]).includes('SUM')));
+});
+
+test('first import with additional payments uses the new E landlord layout for every payment',()=>{
+ const app=harness();
+ app.tables.set(42,{name:'September 2026',data:structuredClone(app.state.data),maxRows:100,maxColumns:26});
+ app.state.data.splice(0);
+ app.state.formulas.splice(0);
+ const result=app.post({requestId:'first-overflow',revision:app.read().snapshot.revision,changes:[{
+  kind:'addProperty',monthId:'0',name:'First House',manager:'TeamB',totalCents:9000,payToLandlordCents:774,
+  initialPayments:[{index:0,amountCents:1000}],
+  additionalPayments:[{type:'Airbnb',amountCents:6500,payoutDate:'2026-11-10',bundleCents:7300,bankDetails:'Checking 5864'}]
+ }]});
+ assert.equal(result.ok,true,result.error?.message);
+ const p=result.snapshot.months.find((m:any)=>m.id==='0').properties[0];
+ assert.equal(p.payToLandlordCents,774);
+ assert.equal(p.sourceArCents,1500);
+ assert.equal(p.payments[1].payoutDate,'2026-11-10');
+ assert.deepEqual(app.state.data[3].slice(3,5),[65,'']);
+ assert.deepEqual(app.state.data[3].slice(6,8),[73,'Checking 5864']);
+ assert.match(String(app.state.formulas[3][10]),/ROUND\(G4,2\)=ROUND\(J4,2\)/);
 });
 
 // The fixture is deliberately a sheet-shaped data model, including source formulas.
@@ -1143,6 +1186,150 @@ test('Status identifies properties by month sheet ID and name, independently of 
  const read=app.read();assert.equal(read.ok,true,JSON.stringify(read));
  assert.equal(read.snapshot.months.find((m:any)=>m.id==='0').properties[0].followUp.note,'November only');
  assert.equal(read.snapshot.months.find((m:any)=>m.id==='2').properties[0].followUp,undefined);
+});
+
+function landlordSheet(withBankDetails=true){
+ const app=harness();
+ const {data,formulas,formats,validations}=app.state;
+ for(const [i,cells] of data.entries()){
+  const heading=cells[0]==='Account Manager';
+  cells.splice(4,0,heading?'Pay To Landlord':'');
+  if(withBankDetails)cells.splice(7,0,heading?'Bank Details':'');
+  for(const col of withBankDetails?[4,7]:[4]){
+   formulas[i].splice(col,0,'');
+   formats[i].splice(col,0,{});
+   validations[i].splice(col,0,{});
+  }
+ }
+ app.state.maxColumns=data[2].length;
+ data[3][4]=25.03;
+ return app;
+}
+
+test('new property imports record only the combined Castle Airbnb excess even when more rows are inserted',()=>{
+ const app=landlordSheet(), before=app.read().snapshot;
+ const result=app.post({requestId:'airbnb-return-create',revision:before.revision,changes:[
+  {kind:'addProperty',monthId:'0',name:'Cedar Court',manager:'TeamB',totalCents:6603,
+   initialPayments:[{index:0,amountCents:4012},{index:1,amountCents:8000,receivedBy:'owner'}],
+   additionalPayments:[{amountCents:3000}]}
+ ]});
+ assert.equal(result.ok,true,result.error?.message);
+ const p=result.snapshot.months[0].properties.at(-1);
+ assert.equal(app.context.castleAirbnbReturnCents(p),409);
+ assert.equal(p.sourceArCents,0);
+ assert.deepEqual(p.payments.map((r:any)=>r.amountCents),[4012,8000,3000]);
+ assert.equal(app.state.formulas[27][4],app.context.castleAirbnbReturnFormula(28,32));
+ assert.equal(app.state.data[3][4],25.03);
+});
+
+test('a managed landlord return tracks the saved fee, mixed payouts, edits and removal without becoming a manual payment',()=>{
+ const app=landlordSheet(),{data,formulas}=app.state;
+ data[3][4]='';
+ const save=(requestId:string,changes:any[])=>{
+  const result=app.post({requestId,revision:app.read().snapshot.revision,changes});
+  assert.equal(result.ok,true,result.error?.message);
+  return result.snapshot.months[0].properties[0];
+ };
+ const edit=(amountCents:number)=>({kind:'updatePayment',paymentId:'0:5',fields:{amountCents}});
+ const fee=(amountCents:number)=>({kind:'setTotal',propertyId:'0:4',amountCents});
+ const initial=save('airbnb-return-edit',[edit(7012),fee(6603)]);
+ assert.equal(initial.payments[0].amountCents,7012);
+ assert.equal(app.context.castleAirbnbReturnCents(initial),409);
+ assert.ok(String(formulas[3][4]).includes('(TRIM(C5:C9)="Airbnb Payment")*ROUND(D5:D9*1,2)'));
+ assert.ok(String(formulas[3][4]).includes('(TRIM(C5:C9)<>"Airbnb Owner Payout")*ROUND(D5:D9*1,2)'));
+ // Simulate the evaluated Sheets cell on the next read.
+ data[3][4]=4.09;
+ assert.equal(app.read().snapshot.months[0].properties[0].payToLandlordCents,undefined);
+ const expanded=save('airbnb-return-append',[{kind:'appendPayments',propertyId:'0:4',payments:[
+  {amountCents:9999,receivedBy:'owner'},{amountCents:100}
+ ]}]);
+ assert.equal(app.context.castleAirbnbReturnCents(expanded),509);
+ assert.match(String(formulas[3][4]),/C5:C11/);
+ const reduced=save('airbnb-return-delete',[{kind:'deletePayment',paymentId:expanded.payments.at(-1).id}]);
+ assert.equal(app.context.castleAirbnbReturnCents(reduced),409);
+ assert.match(String(formulas[3][4]),/C5:C10/);
+ save('airbnb-return-no-excess',[fee(7012)]);
+ assert.equal(formulas[3][4],'');
+ assert.equal(data[3][4],'');
+ save('airbnb-return-reinstated',[fee(6603)]);
+ const manual=(amountCents:number)=>({kind:'setPayToLandlord',propertyId:'0:4',amountCents});
+ save('airbnb-return-manual',[manual(1000),edit(7200)]);
+ assert.equal(data[3][4],10);
+ assert.equal(formulas[3][4],'');
+ save('airbnb-return-clear-manual',[manual(0)]);
+ assert.match(String(formulas[3][4]),/C5:C10/);
+ save('airbnb-return-switch-type',[{kind:'updatePayment',paymentId:'0:5',fields:{type:'Vrbo'}}]);
+ assert.equal(formulas[3][4],'');
+ assert.equal(data[3][4],'');
+});
+
+test('E landlord layout reconciles G and H into I through K while preserving D, E, F and Daisy',()=>{
+ const app=landlordSheet(),{data}=app.state;
+ Object.assign(data[4],{3:100,5:'2026-11-03',6:500,7:'Checking 5864',11:true});
+ const before=app.read();assert.equal(before.ok,true,before.error?.message);
+ const property=before.snapshot.months[0].properties[0];
+ assert.equal(property.payToLandlordCents,2503);
+ const saved=app.post({requestId:'shift-reconcile-01',revision:before.snapshot.revision,changes:[{
+  kind:'reconcileBank',paymentId:property.payments[0].id,account:'5864',bundleCents:50000,bankDate:'2026-11-04',
+  receipt:{accountIdentity:'10005864',reference:'BANKREF',source:'fixture.pdf',currency:'CAD',platform:'Airbnb'}
+ }]});
+ assert.equal(saved.ok,true,saved.error?.message);
+ assert.deepEqual(data[4].slice(3,8),[100,'','2026-11-03',500,'Checking 5864']);
+ assert.ok(data[4][8] instanceof Date);
+ assert.equal(saved.snapshot.months[0].properties[0].payments[0].bankDate,'2026-11-04');
+ assert.deepEqual(data[4].slice(9,12),[100,true,true]);
+ const edited=app.post({requestId:'shift-reconcile-edit',revision:saved.snapshot.revision,changes:[
+  {kind:'updatePayment',paymentId:'0:5',fields:{bankDetails:'Checking 7524',payoutDate:'2026-11-02',bundleCents:60000}},
+  {kind:'setPayToLandlord',propertyId:'0:4',amountCents:3201}
+ ]});
+ assert.equal(edited.ok,true,edited.error?.message);
+ assert.equal(data[3][4],32.01);
+ assert.ok(data[4][5] instanceof Date);
+ assert.equal(edited.snapshot.months[0].properties[0].payments[0].payoutDate,'2026-11-02');
+ assert.deepEqual(data[4].slice(6,8),[600,'Checking 7524']);
+ assert.deepEqual(data[4].slice(9,12),[100,false,true]);
+});
+
+test('E landlord layout without Bank Details uses H and I for the bank date and amount',()=>{
+ const app=landlordSheet(false),{data,formulas}=app.state;
+ const before=app.read(),edit={kind:'updatePayment',paymentId:'0:5'};
+ assert.equal(before.ok,true,before.error?.message);
+ const blocked=app.post({requestId:'shift-bank-blocked',revision:before.snapshot.revision,changes:[{...edit,fields:{bankDetails:'Checking 1111'}}]});
+ assert.equal(blocked.ok,false);assert.equal(app.state.writes,0);
+ const saved=app.post({requestId:'shift-bank-save',revision:before.snapshot.revision,changes:[{...edit,fields:{
+  payoutDate:'2026-11-01',bundleCents:9000,bankDate:'2026-11-05',bankCents:8000,verifiedByDaisy:true
+ }}]});
+ assert.equal(saved.ok,true,saved.error?.message);
+ assert.equal(data[4][4],'');
+ assert.ok(data[4][5] instanceof Date);
+ assert.equal(data[4][5].toISOString().slice(0,10),'2026-11-01');
+ assert.equal(data[4][6],90);
+ assert.ok(data[4][7] instanceof Date);
+ assert.equal(data[4][7].toISOString().slice(0,10),'2026-11-05');
+ assert.equal(data[4][8],80);
+ assert.match(String(formulas[4][9]),/ROUND\(G5,2\)=ROUND\(I5,2\)/);
+ assert.equal(data[4][10],true);
+ assert.equal(saved.snapshot.months[0].properties[0].payments[0].bankCents,8000);
+});
+
+test('legacy follow-ups in M:R migrate without treating attachment 3 as a landlord amount',()=>{
+ const app=landlordSheet(),{data}=app.state;
+ app.state.maxColumns=18;
+ const attachment={name:'proof.png',dataUrl:'data:image/png;base64,YQ=='};
+ data[2].push(...app.context.CASTLE_FOLLOWUP_HEADERS);
+ data[3].push('awaiting_response','Pending','','','',JSON.stringify(attachment));
+ const before=app.read();assert.equal(before.ok,true,before.error?.message);
+ const p=before.snapshot.months[0].properties[0];
+ assert.equal(p.payToLandlordCents,2503);
+ assert.deepEqual(p.followUp.attachments,[attachment]);
+ const result=app.post({requestId:'shift-follow-up',revision:before.snapshot.revision,changes:[
+  {kind:'updateFollowUp',propertyId:'0:12',manager:'TeamA',status:'resolved',note:'Done',attachments:[]}
+ ]});
+ assert.equal(result.ok,true,result.error?.message);
+ assert.deepEqual(result.snapshot.months[0].properties[0].followUp.attachments,[attachment]);
+ assert.equal(data[2][11],'Verify By Daisy');
+ assert.equal(data[3][4],25.03);
+ for(const index of [2,3])assert.deepEqual(data[index].slice(12,18),Array(6).fill(''));
 });
 
 test('Bank Details layout preserves shifted dates amounts and verification for edits and inserts',()=>{

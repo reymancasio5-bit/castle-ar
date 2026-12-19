@@ -7,6 +7,8 @@ import { assistantSource } from '../n8n/assistant-source.mjs';
 const gs = readFileSync(new URL('../apps-script/Code.gs', import.meta.url), 'utf8');
 const source = assistantSource(gs);
 const script = new vm.Script(source);
+// The exported engine provides this shared financial rule outside the assistant wrapper.
+const castleAirbnbReturnCents = vm.runInNewContext(gs + '\ncastleAirbnbReturnCents;');
 const question = { monthId: 'm', message: 'Review November payments', history: [] };
 const call = (name: string, args: unknown) => ({
   output: [{ type: 'function_call', name, call_id: 'c1', arguments: JSON.stringify(args) }]
@@ -24,13 +26,14 @@ function assistant() {
   };
   const validations: unknown[] = [];
   const ctx = vm.createContext({
+    castleAirbnbReturnCents,
     castleRead: () => ({ snapshot }),
     castleBuildRequests: (changes: unknown) => { validations.push(structuredClone(changes)); return []; }
   });
   script.runInContext(ctx);
   const step = (body: object, responses: object[] = [], model?: string) =>
     structuredClone(ctx.castleAssistantStep(body, responses, model));
-  return { step, validations };
+  return { step, validations, snapshot };
 }
 
 test('n8n assistant builds without Apps Script services, refuses drift and handles free replies locally', () => {
@@ -61,6 +64,19 @@ test('n8n assistant replays only completed rounds and counts split owner allocat
   assert.match(second.progress, /Reviewing/);
   assert.equal(step(question, [query, answer]).reply.assistant.text, 'Reviewed.');
   assert.match(step(question, [query, query, query]).reply.assistant.text, /limit/);
+});
+
+test('n8n reports the Airbnb return as paid to the landlord after a query', () => {
+  const {step,snapshot} = assistant();
+  const property = snapshot.months[0].properties[0];
+  property.totalCents = 6603;
+  Object.assign(property.payments[0],{type:'Airbnb',amountCents:7012,bankCents:7012,bundleCents:7012});
+  const query = call('query_records', {monthId:'m',search:'North',offset:0,scope:'properties'});
+  const {summary} = JSON.parse(step(question,[query]).aiRequest.input.at(-1).output);
+  assert.equal(summary.receivedCents,7012);
+  assert.equal(summary.netReceivedCents,6603);
+  assert.equal(summary.payToLandlordCents,409);
+  assert.equal(summary.overpaidCents,0);
 });
 
 test('n8n proposals require normal validation and cannot set system verification', () => {

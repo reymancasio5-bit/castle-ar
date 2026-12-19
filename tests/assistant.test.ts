@@ -119,11 +119,64 @@ test('assistant sums outstanding and overpaid by property even when aggregate re
  assert.equal(filtered.summary.overpaidCents,8000);
 });
 
+test('assistant reports Castle Airbnb excess once as returned and preserves the gross deposit',()=>{
+ const e=engine(),snapshot=e.ctx.castleRead().snapshot;
+ const property={
+  id:'cedar',name:'Cedar Court',manager:'Team B',totalCents:6603,
+  payments:[{type:'Airbnb',amountCents:7012,bankCents:7012},{type:'Airbnb',amountCents:60000,receivedBy:'owner'}]
+ };
+ snapshot.months[0].properties.push(property);
+ const query={scope:'properties',monthId:'m',search:'Cedar'};
+ const {summary,records}=e.ctx.castleAiQuery(snapshot,query);
+ for(const row of [summary,records[0]]){
+  assert.equal(row.receivedCents,7012);
+  assert.equal(row.airbnbReturnedCents,409);
+  assert.equal(row.payToLandlordCents,409);
+  assert.equal(row.netReceivedCents,6603);
+  assert.equal(row.outstandingCents,0);
+  assert.equal(row.overpaidCents,0);
+ }
+ assert.equal(summary.bankCents,7012);
+ for(const manual of [200,409,650]){
+  snapshot.months[0].properties[1]={...property,payToLandlordCents:manual};
+  const result=e.ctx.castleAiQuery(snapshot,{...query,search:''});
+  assert.equal(result.summary.payToLandlordCents,Math.max(manual,409));
+  assert.equal(result.records[1].payToLandlordCents,Math.max(manual,409));
+  assert.equal(result.summary.airbnbReturnedCents,409);
+  assert.equal(result.summary.netReceivedCents,10103);
+  assert.equal(result.summary.outstandingCents,6500);
+  assert.equal(result.summary.overpaidCents,0);
+ }
+});
+
+test('assistant preserves other credits after returning Airbnb excess',()=>{
+ const e=engine(),snapshot=e.ctx.castleRead().snapshot;
+ snapshot.months[0].properties[0].payments=[
+  {type:'Airbnb',amountCents:8000},{type:'Airbnb',amountCents:2600},{type:'Owner',amountCents:515}
+ ];
+ const {summary,records}=e.ctx.castleAiQuery(snapshot,{scope:'payments',monthId:'m'});
+ for(const row of [summary,records[0]]){
+  assert.equal(row.receivedCents,11115);
+  assert.equal(row.airbnbReturnedCents,600);
+  assert.equal(row.netReceivedCents,10515);
+  assert.equal(row.overpaidCents,515);
+ }
+});
+
+test('assistant accepts questions about Airbnb returns to landlords',()=>{
+ const e=engine();
+ const reply=e.ctx.castleAiRun({message:'How much Airbnb income was returned to the landlord?',monthId:'m',history:[]});
+ assert.equal(reply.text,'Castle report');
+ assert.equal(e.calls(),1);
+});
+
 test('assistant separates bundle payments from AR totals and balances',()=>{
  const e=engine(),snapshot=e.ctx.castleRead().snapshot;
- snapshot.months[0].properties.push({id:'bundle',name:'Direct Airbnb',manager:'Team A',bundleOnly:true,totalCents:0,payments:[{id:'bpay',amountCents:50000,bankCents:50000,verifiedBySystem:true}]});
+ snapshot.months[0].properties.push({id:'bundle',name:'Direct Airbnb',manager:'Team A',bundleOnly:true,totalCents:0,payments:[{id:'bpay',type:'Airbnb',amountCents:50000,bankCents:50000,verifiedBySystem:true}]});
  const result=e.ctx.castleAiQuery(snapshot,{scope:'payments',monthId:'m'});
  assert.equal(result.summary.outstandingCents,6500);
  assert.equal(result.summary.overpaidCents,0);
+ assert.equal(result.summary.airbnbReturnedCents,0);
+ assert.equal(result.summary.netReceivedCents,3500);
  const property=result.records.find((r:any)=>r.id==='bundle');assert.equal(property.outstandingCents,null);assert.equal(property.overpaidCents,null);assert.equal(property.bundleOnly,true);
 });

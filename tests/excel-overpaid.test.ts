@@ -47,6 +47,28 @@ test('monthly export keeps credits separate from other properties’ outstanding
   assert.ok(!('Overpaid' in bundleRecords[0]));
 });
 
+test('the workbook records a split Airbnb return once, including when the landlord amount is already entered',()=>{
+  const month=snapshot.months[0];
+  for (const payToLandlordCents of [undefined,409,700]) {
+    const property = {
+      ...month.properties[0], name:'Cedar Court', totalCents:6603, payToLandlordCents,
+      payments:[{...receipt('a',4012),type:'Airbnb' as const},{...receipt('b',3000),type:'Airbnb' as const}]
+    };
+    const {records,summary}=createExportSheets({...snapshot,months:[{...month,properties:[property]}]},month.id);
+    assert.deepEqual(records.map(row=>row['Payment amount']),[40.12,30]);
+    assert.deepEqual(records.map(row=>row['Bank amount']),[40.12,30]);
+    assert.deepEqual(records.map(row=>row['Pay To Landlord']),[payToLandlordCents===700?7:4.09,undefined]);
+    assert.deepEqual(records.map(row=>row['Airbnb Returned To Landlord']),[4.09,undefined]);
+    assert.deepEqual(records.map(row=>row.Overpaid),[0,undefined]);
+    const totals=Object.fromEntries(summary);
+    assert.equal(totals['Payments recorded'],70.12);
+    assert.equal(totals['Airbnb returned to landlords'],4.09);
+    assert.equal(totals['Kept after Airbnb returns'],66.03);
+    assert.equal(totals['Accounts receivable'],0);
+    assert.equal(totals.Overpaid,0);
+  }
+});
+
 test('downloaded workbook contains numeric overpayments once per property and keeps gross payments', () => {
   const xlsx = runInNewContext(readFileSync('public/vendor/xlsx.full.min.js', 'utf8') + '\nXLSX;');
   let book: any;
@@ -68,6 +90,18 @@ test('downloaded workbook contains numeric overpayments once per property and ke
     assert.equal(rows[1]['Payment amount'], 55.01);
     assert.equal(rows[1]['Bundled payment'], 500);
     assert.equal(rows.reduce((sum: number, r: { Overpaid?: number }) => sum + Math.round((r.Overpaid ?? 0) * 100), 0), 3702);
+    const month=snapshot.months[0];
+    const property={...month.properties[0],totalCents:6603,payments:[
+      {...receipt('cedar',7012),type:'Airbnb' as const}
+    ]};
+    exportWorkbook({...snapshot,months:[{...month,properties:[property]}]},'m');
+    const [returned]=xlsx.utils.sheet_to_json(book.Sheets.Payments);
+    assert.equal(returned['Pay To Landlord'],4.09);
+    assert.equal(returned['Airbnb Returned To Landlord'],4.09);
+    assert.equal(returned.Overpaid,0);
+    assert.equal(book.Sheets.Summary.B7.v,4.09);
+    assert.equal(book.Sheets.Summary.B8.v,66.03);
+    assert.equal(book.Sheets.Summary.B8.z,Summary.B5.z);
   } finally {
     if (previous) Object.defineProperty(globalThis, 'window', previous);
     else Reflect.deleteProperty(globalThis, 'window');
