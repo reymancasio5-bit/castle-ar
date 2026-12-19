@@ -81,9 +81,30 @@ test('full slots append automatically while explicit replacement is available', 
   assert.equal(importer.buildPropertyImportPreview(full, data, { ...options, airbnbSlot: '1' }).changes[0].kind, 'updatePayment');
 });
 
-test('an incomplete Airbnb header cannot silently downgrade to a plain amount import', () => {
-  const malformed = structuredClone(data); malformed.rows[0][1].value = 'Missing arrival header';
-  assert.throws(() => importer.buildPropertyImportPreview(month, malformed, options), /header/i);
+test('incomplete Airbnb headers cannot silently downgrade to a plain amount import', () => {
+  for (const missing of [['Arriving by date','Date'],['Amount'],['Currency'],['Type'],['Paid out']]) {
+    const malformed = structuredClone(data);
+    for(const cell of malformed.rows[0]) if(missing.includes(String(cell.value))) cell.value = '';
+    assert.throws(() => importer.buildPropertyImportPreview(month, malformed, options), /header/i);
+  }
+});
+
+test('reordered Date-only exports find the real Amount after a title, even without Listing', () => {
+  const reordered=sheet([['Payout history'],['Paid  out',' AMOUNT ','Service fee','Currency','Type','Date'],
+    ['750.89','',0,'CAD','Payout','11/23/2026'],['','48.95',3,'CAD','Co-host payout','11/22/2026']]);
+  const mapping=inferColumns(reordered);
+  assert.equal(mapping.headerRow,1);
+  assert.equal(mapping.amountColumn,1);
+  assert.equal(importer.isAirbnbSheet(reordered,1),true);
+  const result=importer.buildPropertyImportPreview(month,reordered,{...options,...mapping});
+  assert.deepEqual(result.changes,[{kind:'updatePayment',paymentId:'a0',fields:{amountCents:4895,payoutDate:'2026-11-23',bundleCents:75089}}]);
+});
+
+test('an ambiguous Amount column is rejected before a payment can be saved', () => {
+  const duplicate=structuredClone(data);
+  duplicate.rows[0].push({value:' Amount '});
+  duplicate.rows[2].push({value:'999'});
+  assert.throws(()=>importer.buildPropertyImportPreview(month,duplicate,options),/duplicate.*amount/i);
 });
 
 test('plain spreadsheets exclude total rows when summing into a selected property', () => {

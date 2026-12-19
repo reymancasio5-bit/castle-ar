@@ -4,8 +4,8 @@ import { ArrowLeft, ArrowRight, Building2, CalendarDays, Check, CheckCircle2, Ch
 import ImportSteps from './ImportSteps';
 import type { ImportProps } from './types.ts';
 import { money, parseMoney } from './domain.ts';
-import { destinations, inferColumns, normalizePropertyName, type ImportDestination, type ImportSheet } from './import.ts';
-import { isAirbnbSheet, type PropertyImportOptions } from './property-import.ts';
+import { airbnbColumns, destinations, inferColumns, normalizePropertyName, type ImportDestination, type ImportSheet } from './import.ts';
+import type { PropertyImportOptions } from './property-import.ts';
 import { readSpreadsheet } from './excel.ts';
 import { buildBulkImportPreview } from './bulk-import.ts';
 import {ImportReviewRequired,prepareFreshBulkImport} from './import-save.ts';
@@ -59,8 +59,12 @@ export function ImportWizard({ airbnbRecipientSupported=false, initialFile, init
   const [rowFilter, setRowFilter] = useState('all');
   const requestRef = useRef(0);
   const sheet = sheets[sheetIndex];
-  const airbnb = !!sheet && isAirbnbSheet(sheet, options.headerRow);
-  const hasAirbnbFiles = files.some(file => isAirbnbSheet(file.sheets[file.sheetIndex], file.options.headerRow));
+  const mappings = useMemo(() => files.map(file => airbnbColumns(file.sheets[file.sheetIndex], file.options.headerRow)), [files]);
+  const mapping = mappings[fileIndex];
+  const airbnb = !!mapping?.recognized;
+  const hasAirbnbFiles = mappings.some(item => item.recognized);
+  const amountColumn = airbnb ? mapping.amount : options.amountColumn;
+  const nameColumn = airbnb ? mapping.listing : options.nameColumn;
   let bundleOnly=false;try{bundleOnly=!targetAr&&airbnb&&(parseMoney(options.total)??0)===0;}catch{/* Preview displays validation errors. */}
   const selectedProperty = month.properties.find(property => !!property.bundleOnly===bundleOnly && normalizePropertyName(property.name) === normalizePropertyName(options.propertyName));
   const propertySuggestions = [...new Map([...month.properties, ...propertyCatalog].map(property => [normalizePropertyName(property.name), property])).values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -267,7 +271,12 @@ export function ImportWizard({ airbnbRecipientSupported=false, initialFile, init
                 {files.map((file, index) => <div key={`${file.name}-${index}`} className="import-file-item">
                   <button className="import-file-select" aria-pressed={fileIndex===index} aria-controls="import-settings" title={`View settings for ${file.name}`} onClick={()=>showFileSettings(index)}>
                     <FileSpreadsheet size={19} aria-hidden="true"/>
-                    <span><strong>{file.name}</strong><small>{file.sheets[file.sheetIndex].name} · {isAirbnbSheet(file.sheets[file.sheetIndex],file.options.headerRow)?'Airbnb':'Manual Mapping'}</small></span>
+                    <span>
+                      <strong>{file.name}</strong>
+                      <small>{mappings[index].recognized
+                        ? `Airbnb · Amount (${columnLetter(mappings[index].amount)})`
+                        : 'Manual Mapping'} · {file.sheets[file.sheetIndex].name}</small>
+                    </span>
                   </button>
                   <button className="import-icon-button" aria-label={`Remove ${file.name}`} onClick={() => { setFiles(current => current.filter((_, i) => i !== index)); setFileIndex(0); if (files.length === 1) setStep(1); }}><X size={16} /></button>
                 </div>)}
@@ -293,14 +302,18 @@ export function ImportWizard({ airbnbRecipientSupported=false, initialFile, init
               <div className="import-field-grid">
                 <label className="import-field">Worksheet<select value={sheetIndex} onChange={event => changeSheet(Number(event.target.value))}>{sheets.map((candidate, index) => <option value={index} key={`${candidate.name}-${index}`}>{candidate.name}</option>)}</select></label>
                 <div className="import-field"><label htmlFor="import-header-row">Header Row</label><div className="import-header-controls"><input id="import-header-row" type="number" min={1} max={sheet.rows.length || 1} disabled={options.headerRow === null} value={options.headerRow === null ? '' : options.headerRow + 1} onChange={event => setOptions(current => ({ ...current, headerRow: Number(event.target.value) - 1 }))} /><label className="import-checkbox"><input type="checkbox" checked={options.headerRow === null} onChange={event => setOptions(current => ({ ...current, headerRow: event.target.checked ? null : 0 }))} />No Headers</label></div></div>
-                {airbnb ? <label className="import-field import-field-full">Save Airbnb Payments To<select disabled={files.length > 1} value={files.length > 1 ? 'auto' : options.airbnbSlot} onChange={event => setOptions(current => ({ ...current, airbnbSlot: event.target.value as PropertyImportOptions['airbnbSlot'] }))}><option value="auto">Fill empty slots, then append rows (skip identical imports)</option>{[1, 2, 3].map(slot => <option key={slot} value={String(slot)}>Replace starting at Airbnb payment {slot}</option>)}</select><small>Each payout group uses one payment slot. We read the payment from Amount, the payout date from Arriving By, the bundle from Paid Out and the bank account from Details.</small></label> : <>
+                {airbnb ? <label className="import-field import-field-full">Save Airbnb Payments To<select disabled={files.length > 1} value={files.length > 1 ? 'auto' : options.airbnbSlot} onChange={event => setOptions(current => ({ ...current, airbnbSlot: event.target.value as PropertyImportOptions['airbnbSlot'] }))}><option value="auto">Fill empty slots, then append rows (skip identical imports)</option>{[1, 2, 3].map(slot => <option key={slot} value={String(slot)}>Replace starting at Airbnb payment {slot}</option>)}</select>
+                  <small>Payment amounts come from Amount ({columnLetter(mapping.amount)}). Paid out ({columnLetter(mapping.paidOut)}) is the bundle total. {mapping.arrival >= 0
+                    ? 'The payout date comes from Arriving by date.'
+                    : 'This file has no Arriving by date column, so the payout date comes from Date on the Payout row.'}</small>
+                </label> : <>
                   <label className="import-field">Amount Column<select value={options.amountColumn} onChange={event => setOptions(current => ({ ...current, amountColumn: Number(event.target.value) }))}>{columns.map(column => <option value={column.index} key={column.index}>{column.label}</option>)}</select></label>
                   <label className="import-field">Save Amounts To<select value={options.destination} onChange={event => setOptions(current => ({ ...current, destination: event.target.value as ImportDestination }))}>{destinations.filter(destination => destination.value !== 'total').map(destination => <option value={destination.value} key={destination.value}>{destination.label}</option>)}</select><small>This updates the selected payment, or adds a row if missing, for {options.propertyName || 'your property'} in {month.label}.</small></label>
                 </>}
               </div>
               {!airbnb && <label className="import-checkbox import-sum-choice"><input type="checkbox" checked={options.sumDuplicates} onChange={event => setOptions(current => ({ ...current, sumDuplicates: event.target.checked }))} /><span><strong>Sum Payment Rows</strong><small>All file amounts go to the selected property. Enable this to combine several rows into one payment.</small></span></label>}
               <div className="import-section-heading"><h3>File Preview</h3><span>First {Math.min(sheet.rows.length, 8)} rows · Scroll to view all columns</span></div>
-              {sheet.error ? <div className="import-alert" role="alert">{sheet.error}</div> : !sheet.rows.length ? <div className="import-empty">This worksheet is empty. Choose another worksheet.</div> : <div className="import-table-scroll import-source-scroll" role="region" aria-label="Spreadsheet Preview" tabIndex={0}><table className="import-table import-source-table"><thead><tr><th scope="col">Row</th>{columns.map(column => <th scope="col" key={column.index} className={column.index === options.amountColumn ? 'import-selected-column' : ''}>{columnLetter(column.index)}{column.index === options.nameColumn ? ' · Property' : column.index === options.amountColumn ? ' · Amount' : ''}</th>)}</tr></thead><tbody>{sheet.rows.slice(0, 8).map((row, index) => <tr key={index} className={options.headerRow === index ? 'import-header-preview' : ''}><th scope="row">{index + 1}{options.headerRow === index && <span className="import-header-tag">Header</span>}</th>{columns.map(column => <td key={column.index} title={cellText(row[column.index]?.value)}>{(row[column.index]?.formatted ?? cellText(row[column.index]?.value)) || '—'}</td>)}</tr>)}</tbody></table></div>}
+              {sheet.error ? <div className="import-alert" role="alert">{sheet.error}</div> : !sheet.rows.length ? <div className="import-empty">This worksheet is empty. Choose another worksheet.</div> : <div className="import-table-scroll import-source-scroll" role="region" aria-label="Spreadsheet Preview" tabIndex={0}><table className="import-table import-source-table"><thead><tr><th scope="col">Row</th>{columns.map(column => <th scope="col" key={column.index} className={column.index === amountColumn ? 'import-selected-column' : ''}>{columnLetter(column.index)}{column.index === nameColumn ? ' · Property' : column.index === amountColumn ? ' · Amount' : ''}</th>)}</tr></thead><tbody>{sheet.rows.slice(0, 8).map((row, index) => <tr key={index} className={options.headerRow === index ? 'import-header-preview' : ''}><th scope="row">{index + 1}{options.headerRow === index && <span className="import-header-tag">Header</span>}</th>{columns.map(column => <td key={column.index} title={cellText(row[column.index]?.value)}>{(row[column.index]?.formatted ?? cellText(row[column.index]?.value)) || '—'}</td>)}</tr>)}</tbody></table></div>}
               <p className="import-footnote">Use a decimal point for amounts and commas for thousands. Listing names in the files are optional.</p>
             </div>
           </details>
@@ -328,7 +341,7 @@ export function ImportWizard({ airbnbRecipientSupported=false, initialFile, init
                 <td className="import-numeric">{row.currentCents == null ? '—' : money(row.currentCents)}</td>
                 <td className="import-numeric">{row.amountCents === undefined ? row.originalAmount || '—' : money(row.amountCents)}</td>
                 <td className="import-numeric">{row.proposedCents === undefined ? '—' : money(row.proposedCents)}</td>
-                {airbnb && <><td>{row.payoutDate || '—'}</td><td className="import-numeric">{row.bundleCents === undefined ? '—' : money(row.bundleCents)}</td><td>{row.bankDetails || 'Not specified'}<small>{airbnbRecipient==='owner'?'Received By Owner':'Received By Castle'}</small></td></>}
+                {airbnb && <><td>{row.payoutDate || '—'}{row.payoutDate&&<small>{mappings[row.fileIndex].arrival >= 0?'Arriving By Date':'Payout Row Date'}</small>}</td><td className="import-numeric">{row.bundleCents === undefined ? '—' : money(row.bundleCents)}</td><td>{row.bankDetails || 'Not specified'}<small>{airbnbRecipient==='owner'?'Received By Owner':'Received By Castle'}</small></td></>}
                 <td><span className={`import-status import-status-${row.status}`}>{row.status === 'invalid' ? "Needs Attention" : row.status === 'unmatched' ? 'Unmatched' : row.status === 'skipped' ? 'Skipped' : 'Ready'}</span><small className="import-row-reason">{row.reason}</small></td>
               </tr>)}{!pageRows.length && <tr><td colSpan={airbnb ? 9 : 6} className="import-empty">No rows in this view.</td></tr>}</tbody>
             </table>

@@ -28,18 +28,36 @@ function paymentFor(property: Property, destination: ImportDestination) {
   return property.payments.find(payment => payment.type === destination);
 }
 
+// Airbnb exports can omit the arrival column or move any of the payment fields.
+// Keep the preview, import and conflict retry on the same per-worksheet mapping.
+export function airbnbColumns(sheet: ImportSheet, headerRow: number | null) {
+  const row = headerRow === null ? [] : sheet.rows[headerRow] ?? [];
+  const headers = row.map(cell => String(cell?.value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase());
+  const type = headers.indexOf('type');
+  const amount = headers.indexOf('amount');
+  const paidOut = headers.indexOf('paid out');
+  const currency = headers.indexOf('currency');
+  const date = headers.indexOf('date');
+  const arrival = headers.indexOf('arriving by date');
+  const payoutDate = arrival >= 0 ? arrival : date;
+  const recognized = [type, amount, paidOut, currency, payoutDate].every(index => index >= 0);
+  const duplicate = recognized && ['amount','paid out','type','currency','date','arriving by date','details','listing']
+    .find(name => headers.indexOf(name) !== headers.lastIndexOf(name));
+  return {headers, type, amount, paidOut, currency, date, arrival, payoutDate, recognized, duplicate,
+    listing: headers.indexOf('listing'), details: headers.indexOf('details')};
+}
+
 export function inferColumns(sheet: ImportSheet): Pick<ImportOptions, 'headerRow' | 'nameColumn' | 'amountColumn'> {
   const nameHeader = /^(?:property(?:\s+name)?|villa(?:\s+name)?|customer(?:\s+name)?|account(?:\s+name)?|name|listing(?:\s+name)?)$/i;
   const amountHeader = /^(?:amount|balance|total(?:\s+(?:expected|amount|due))?|outstanding(?:\s+(?:amount|balance))?|accounts?\s+receivable|ar|payment(?:\s+amount)?)$/i;
   let fallback = { headerRow: 0, nameColumn: 0, amountColumn: 1 };
   for (let row = 0; row < Math.min(sheet.rows.length, 30); row++) {
-    const values = sheet.rows[row].map(cell => asText(cell.value).trim());
-    const lower = values.map(value => value.toLowerCase());
-    if (['type', 'amount', 'paid out', 'arriving by date', 'currency'].every(name => lower.includes(name))) {
-      return { headerRow: row, nameColumn: Math.max(0, lower.indexOf('listing')), amountColumn: lower.indexOf('amount') };
+    const mapping = airbnbColumns(sheet, row);
+    if (mapping.recognized) {
+      return { headerRow: row, nameColumn: Math.max(0, mapping.listing), amountColumn: mapping.amount };
     }
-    const nameColumn = values.findIndex(value => nameHeader.test(value));
-    const amountColumn = values.findIndex(value => amountHeader.test(value));
+    const nameColumn = mapping.headers.findIndex(value => nameHeader.test(value));
+    const amountColumn = mapping.headers.findIndex(value => amountHeader.test(value));
     if (nameColumn >= 0) {
       fallback = { headerRow: row, nameColumn, amountColumn: amountColumn >= 0 ? amountColumn : nameColumn === 0 ? 1 : 0 };
       if (amountColumn >= 0) return fallback;

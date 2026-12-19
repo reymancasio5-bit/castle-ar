@@ -1,7 +1,7 @@
 import { parseMoney } from './domain.ts';
-import { normalizePropertyName, MAX_IMPORT_ROWS } from './import.ts';
+import { airbnbColumns, normalizePropertyName, MAX_IMPORT_ROWS } from './import.ts';
 import type { ImportSheet } from './import.ts';
-import { buildPropertyImportPreview, isAirbnbSheet } from './property-import.ts';
+import { buildPropertyImportPreview } from './property-import.ts';
 import type { PropertyImportOptions, PropertyPreviewRow } from './property-import.ts';
 import type { Change, ImportedPayment, Month, Payment, Property } from './types.ts';
 
@@ -21,7 +21,8 @@ export function buildBulkImportPreview(month: Month, entries: BulkImportEntry[],
  entries.forEach(({fileName,sheet,options},fileIndex)=>{
   try {
    if(sheet.error) throw new Error(sheet.error);
-   const airbnb = isAirbnbSheet(sheet,options.headerRow);
+   const mapping = airbnbColumns(sheet,options.headerRow);
+   const airbnb = mapping.recognized;
    if(entries.length>1 && !airbnb) throw new Error('Multi-file import requires recognized Airbnb payout exports. Provide a sample for Vrbo, Booking, or unknown formats; use manual mapping for a single file.');
    const key = normalizePropertyName(options.propertyName);
    const selection = {total:airbnb ? (parseMoney(options.total) ?? 0) : parseMoney(options.total),manager:options.manager.trim()};
@@ -30,9 +31,8 @@ export function buildBulkImportPreview(month: Month, entries: BulkImportEntry[],
    if(previous && previous.manager !== selection.manager) throw new Error('Conflicting manager for the same property.');
    selections.set(key,selection);
    if(airbnb) {
-    const currencyColumn = sheet.rows[options.headerRow!].findIndex(c=>String(c.value??'').trim().toLowerCase()==='currency');
     for(const cells of sheet.rows.slice(options.headerRow!+1)) {
-     const currency=String(cells[currencyColumn]?.value??'').trim().toUpperCase();
+     const currency=String(cells[mapping.currency]?.value??'').trim().toUpperCase();
      if(currency) currencies.add(currency);
     }
     if(currencies.size>1) throw new Error('Import one currency at a time across all files.');

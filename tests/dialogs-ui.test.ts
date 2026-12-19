@@ -78,3 +78,25 @@ test('Excel import explains blockers, shows the destination and preserves the re
   assert.equal(saved.length,1);
   assert.equal(saved[0][0].initialPayments[0].receivedBy,'owner');
 });
+
+test('the import dialog identifies the payment column and explains the date used for a Date-only file',async()=>{
+  const initialFile=new File([[
+    'Type,Date,Paid out,Details,Currency,Amount',
+    'Payout,11/30/2026,480.00,,CAD,',
+    'Co-host payout,11/29/2026,,,CAD,82.50'
+  ].join('\n')],'cohost.csv');
+  const props={month,initialFile,initialListing:{name:'Cedar Court',manager:'Taylor',total:'89'},
+    managers:[{id:'m',name:'Taylor',active:true}],airbnbRecipientSupported:true,onClose(){}};
+  await act(async()=>{root=TestRenderer.create(React.createElement(ConfirmationProvider,null,React.createElement(ImportWizard,props)));});
+  for(let i=0;i<100&&!root.root.findAllByProps({className:'import-file-select'}).length;i++)await act(async()=>{await new Promise(r=>setTimeout(r,5));});
+  const fileLabel=root.root.findByProps({className:'import-file-select'}).findByType('small').children.join('');
+  assert.match(fileLabel,/Airbnb.*Amount.*F/);
+  await act(async()=>root.root.findByProps({type:'radio',value:'castle'}).props.onChange());
+  const review=root.root.findByType('footer').findAllByType('button').at(-1);
+  assert.equal(review.props.disabled,false);
+  await act(async()=>review.props.onClick());
+  const table=root.root.findByProps({'aria-label':'Payment Changes'});
+  assert.ok(table.findAllByType('td').some((td:any)=>td.children.includes('82.50')));
+  assert.ok(table.findAllByType('td').some((td:any)=>td.children.includes('2026-11-30') &&
+    td.findAllByType('small').some((note:any)=>/Payout Row Date/i.test(note.children.join('')))));
+});

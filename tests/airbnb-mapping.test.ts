@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildPropertyImportPreview } from '../src/property-import.ts';
 import type { ImportSheet } from '../src/import.ts';
+import { inferColumns } from '../src/import.ts';
+import { prepareFreshBulkImport } from '../src/import-save.ts';
 import type { Month } from '../src/types.ts';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -48,6 +50,37 @@ test('a reservation date must match its own parent rather than an earlier bundle
 test('Excel date cells match CSV-style dates',()=>{
  const input=sheet(payout(),reservation());input.rows[2][0].value=new Date('2026-09-14T00:00:00Z');
  assert.equal(imported(input).length,1);
+});
+
+test('a detailed export without an arrival column uses the parent Date and still enforces reservation dates',()=>{
+ const wrong=reservation('wrong',5);wrong[0]='09/16/2026';
+ const source=sheet(payout(700),reservation('right',42.01),wrong);
+ for(const row of source.rows)row.splice(1,1);
+ assert.deepEqual(imported(source).map(p=>[p.amountCents,p.bundleCents,p.payoutDate]),[[4201,70000,'2026-09-14']]);
+});
+
+test('a mixed batch finds co-host payments in R and S, preserves each bundle and skips repeat imports',async()=>{
+ function entry(arrival:boolean,payment:number,bundle:number){
+  const data=sheet(payout(bundle),reservation('a',payment));
+  data.rows[2][2].value='Co-host payout';
+  data.rows.forEach((cells,i)=>{
+   cells.splice(4,0,{value:i?'':'Booking status'});
+   cells.splice(10,0,...['Contact','Adults','Children','Infants'].map(name=>({value:i?'':name})));
+   if(!arrival)cells.splice(1,1);
+  });
+  return {fileName:payment+'.csv',sheet:data,options:{...options,...inferColumns(data),airbnbRecipient:'castle' as const}};
+ }
+ const entries=[entry(false,21.07,120),entry(true,53.91,325),entry(false,17.22,330),entry(true,45.68,401)];
+ assert.deepEqual(entries.map(e=>e.options.amountColumn),[17,18,17,18]);
+ const api=createPreviewApi(),before=await api.read(),target=before.months[0];
+ const preview=buildBulkImportPreview(target,entries);
+ assert.equal(preview.readyCount,4);
+ assert.deepEqual(preview.rows.filter(r=>r.status==='ready').map(r=>[r.amountCents,r.bundleCents,r.payoutDate]),[
+  [2107,12000,'2026-09-14'],[5391,32500,'2026-09-21'],[1722,33000,'2026-09-14'],[4568,40100,'2026-09-21']
+ ]);
+ const saved=await api.save(before.revision,prepareFreshBulkImport(target,entries,preview.changes,before));
+ assert.deepEqual(saved.months[0].properties.find(p=>p.name==='Foxglove')!.payments.map(p=>p.amountCents),[2107,5391,1722,4568]);
+ assert.equal(buildBulkImportPreview(saved.months[0],entries).changes.length,0);
 });
 
 test('Resolution Payout permits a blank booking date and retains its parent bundle details',()=>{
