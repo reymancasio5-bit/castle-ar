@@ -2,7 +2,8 @@ import {useEffect, useId, useState, useSyncExternalStore, type CSSProperties} fr
 import {createPortal} from 'react-dom';
 import {ArrowUpRight, CircleAlert, CircleCheck, Clock3, CloudUpload, FileUp, GitCompare, X} from 'lucide-react';
 import {dismissProgress, getProgress, progressPercent, subscribeProgress, type OperationProgress} from './operation-progress';
-import {getBackgroundPanels, subscribeBackgroundPanels} from './background-panels';
+import {getBackgroundPanels, subscribeBackgroundPanels, type BackgroundPanel} from './background-panels';
+import {Presence} from './Presence';
 import './upload-progress.css';
 
 function ElapsedTime({startedAt}:{startedAt:number}) {
@@ -120,11 +121,17 @@ export default function UploadProgress() {
   }, []);
 
   const drafts = panels.filter(panel => !panel.busy);
-  if (!operations.length && !drafts.length) return null;
-  return createPortal(<aside className="upload-progress-panel" aria-label="File And Save Progress">
-    {operations.map(operation => <ProgressNotification key={operation.id} operation={operation}/>)}
-    {drafts.map(panel => <button className="progress-resume" type="button" key={panel.id} onClick={panel.open}>
-      <span>Resume {panel.title}</span><ArrowUpRight size={16} aria-hidden="true"/>
-    </button>)}
-  </aside>, host);
+  return createPortal(<ProgressPanel operations={operations} drafts={drafts}/>, host);
+}
+
+export function ProgressPanel({operations, drafts}:{operations:OperationProgress[]; drafts:BackgroundPanel[]}) {
+  return <Presence present={operations.length + drafts.length > 0}>{exiting =>
+    <aside className="upload-progress-panel" aria-label="File And Save Progress" data-exiting={exiting} inert={exiting}>
+      {operations.map(operation => <ProgressNotification key={operation.id} operation={operation}/>)}
+      {drafts.length > 0 && <h3 className="progress-drafts">Minimized Windows <span>{drafts.length}</span></h3>}
+      {drafts.map(panel => <button className="progress-resume" type="button" key={panel.id} onClick={panel.open}>
+        <span>Resume {panel.title}</span><ArrowUpRight size={16} aria-hidden="true"/>
+      </button>)}
+    </aside>}
+  </Presence>;
 }

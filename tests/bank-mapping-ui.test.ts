@@ -68,7 +68,7 @@ for(const extraSheet of [false,true])test('upload uses AI and saves only on subm
    await act(async()=>root.root.findAllByType('fieldset').find((field:any)=>field.findAllByType('legend').some((legend:any)=>legend.children.join('').includes('Notes'))).findByProps({type:'checkbox'}).props.onChange({target:{checked:true}}));
    assert.equal(writes,0);
   }
-  const save=root.root.findAllByType('button').find((button:any)=>button.children.join('')==='Save 1 Payment Rows');
+  const save=root.root.findAllByType('button').find((button:any)=>button.children.join('')==='Save 1 Payment Row');
   assert.ok(save);assert.equal(save.props.disabled,false);
   await act(async()=>{save.props.onClick();await new Promise(resolve=>setTimeout(resolve,0));});
   assert.equal(writes,1);assert.equal(submitted[0].bundleCents,2500);assert.equal(submitted[0].account,'1234');

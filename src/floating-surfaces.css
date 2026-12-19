@@ -1,0 +1,236 @@
+/* Keep floating tools legible over both the workspace and the import dialogs. */
+.toast {
+  background: #fff;
+  color: #194f3f;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.5;
+  border: 1px solid #cbdfd6;
+  border-radius: 13px;
+  box-shadow: 0 12px 40px #0c302126, 0 2px 6px #153e3212;
+  overflow-wrap: anywhere;
+}
+.toast > svg { color: #127653; flex: none; }
+.toast .icon-button:hover { color: #123f33; background: #edf8f2; }
+.nav-scrim { background: rgb(9 30 26 / 49%); backdrop-filter: blur(5px); }
+.team-menu, .castle-assistant, .upload-progress-panel {
+  --float-ink: #123f33;
+  --float-muted: #536860;
+  --float-accent: #126649;
+  --float-line: #dfe9e4;
+  --float-hover: #edf8f2;
+  color: #223c33;
+  border: 1px solid #d4e2dc;
+  background: white;
+  box-shadow: 0 24px 56px -14px #0d302640, 0 6px 16px -6px #0d30261a, 0 1px 3px #0d30260a;
+  scrollbar-width: thin;
+  scrollbar-color: #c4d6cd transparent;
+}
+body :is(.team-menu, .castle-assistant, .upload-progress-panel) button:focus-visible {
+  outline-color: var(--float-accent);
+}
+
+.team-menu { border-radius: 16px; }
+.team-menu-heading { padding: 10px 10px 12px; }
+.team-menu-heading strong { color: var(--float-ink); font-size: 15px; }
+.team-menu-heading div > span { margin-top: 2px; color: var(--float-muted); font-size: 12px; }
+.team-menu-separator { margin: 4px 4px 8px; background: var(--float-line); }
+.team-menu > button {
+  border-radius: 10px;
+  color: #29493d;
+  font-size: 14px;
+  font-weight: 550;
+  min-height: 44px;
+}
+.team-menu > button svg { color: var(--float-accent); }
+.team-menu > button::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  margin-inline-start: auto;
+  margin-inline-end: 4px;
+  transform: rotate(45deg);
+  opacity: .55;
+}
+.team-menu > button:is(:hover, :focus-visible),
+.assistant-starters button:is(:hover, :focus-visible),
+.castle-assistant :is(.icon-button, .assistant-attach-button):hover,
+.upload-progress-panel :is(.progress-resume, .progress-dismiss):hover {
+  background: var(--float-hover);
+  color: var(--float-accent);
+}
+
+/* The assistant stays anchored to its launcher, including on compact screens. */
+.assistant-launcher { background: #123f33; box-shadow: 0 6px 18px #103f3333, 0 2px 4px #103f3314; }
+.assistant-launcher[data-open="true"] { background: #126649; }
+.castle-assistant header {
+  padding: 16px 18px;
+  background: linear-gradient(115deg, #f1faf5, #fff);
+  border-color: var(--float-line);
+}
+.castle-assistant header > div { min-width: 0; }
+.castle-assistant header h2, .assistant-intro h3 {
+  font: 700 17px/1.35 'Manrope', 'DM Sans', sans-serif;
+  letter-spacing: -.4px;
+  color: var(--float-ink);
+  margin: 0;
+}
+.castle-assistant header p {
+  margin: 3px 0 0;
+  font-size: 13px;
+  color: var(--float-muted);
+  overflow-wrap: anywhere;
+}
+.assistant-header-symbol { background: #fff; box-shadow: 0 1px 4px #103f331a; border-radius: 11px; }
+.castle-assistant .icon-button { background: white; border: 1px solid var(--float-line); border-radius: 10px; color: #3d574d; }
+.assistant-body { padding: 16px 18px; scrollbar-width: thin; }
+.assistant-intro { margin: 12px 0 0; }
+.assistant-intro p, .assistant-proposal p {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--float-muted);
+  margin: 6px 0 0;
+}
+.assistant-starters { display: grid; gap: 8px; margin-top: 18px; }
+.assistant-starters button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 12px;
+  background: #fff;
+  color: var(--float-ink);
+  text-align: left;
+  border: 1px solid var(--float-line);
+  border-radius: 12px;
+  font: 600 14px/1.45 'DM Sans', sans-serif;
+  box-shadow: 0 1px 3px #103f3308;
+}
+.assistant-starters svg { color: var(--float-accent); }
+.assistant-starters svg:last-child { margin-inline-start: auto; }
+.assistant-starters small, .assistant-attachment-note {
+  color: var(--float-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.assistant-message { font-size: 15px; }
+.assistant-message.user { background: #e3f5ec; border-color: #cfeade; }
+.assistant-message.assistant { background: #f6f9f7; border-color: var(--float-line); }
+.assistant-proposal { margin-top: 10px; border-color: var(--float-line); overflow-wrap: anywhere; }
+.assistant-proposal h3 { color: var(--float-ink); font-size: 16px; margin: 0; }
+.assistant-proposal > div { margin-top: 14px; font-size: 14px; }
+.assistant-actions { flex-wrap: wrap; }
+.castle-assistant .button { font-size: 13px; border-radius: 10px; }
+.castle-assistant .button.primary { background: var(--float-accent); border-color: transparent; }
+.castle-assistant .button.primary:enabled:hover { background: var(--float-ink); }
+.castle-assistant footer { border-color: var(--float-line); }
+.castle-assistant form {
+  grid-template-columns: 44px minmax(0,1fr) 44px;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid #c7d9cf;
+  border-radius: 14px;
+}
+.castle-assistant form:focus-within { border-color: var(--float-accent); box-shadow: 0 0 0 3px #12664916; }
+.castle-assistant textarea { border: 0; min-width: 0; padding-inline: 4px; }
+@supports (field-sizing: content) {
+  .castle-assistant textarea { field-sizing: content; height: auto; max-height: clamp(48px, 16dvh, 112px); }
+}
+.castle-assistant textarea::placeholder { color: #60746a; }
+body .castle-assistant form textarea:focus-visible { outline: none; }
+.castle-assistant form > .button { width: 44px; min-height: 44px; height: 44px; }
+
+/* Both progress and minimized drafts share the same dock. */
+.upload-progress-panel { --progress-green: var(--float-accent); --progress-ink: var(--float-ink); }
+.progress-meta :is(.progress-elapsed, .progress-percent), .progress-drafts span {
+  padding: 3px 8px;
+  border-radius: 7px;
+  line-height: 1.4;
+  font-size: 12px;
+  background: var(--float-hover);
+  color: var(--float-accent);
+  font-variant-numeric: tabular-nums;
+}
+.upload-progress-item .progress-count { color: var(--float-muted); font-size: 12px; }
+.upload-progress-panel .progress-drafts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 11px var(--progress-edge);
+  color: var(--float-muted);
+  font: 600 13px/1.5 'DM Sans', sans-serif;
+  background: #f7faf8;
+}
+.upload-progress-panel .progress-resume { min-height: 48px; gap: 12px; font-size: 14px; }
+.upload-progress-panel .progress-resume svg { color: var(--float-accent); }
+
+/* Keep long attachment names from pushing the photo or close action off screen. */
+.fu-viewer-content { border-radius: 18px; background: #102b24; }
+.fu-viewer header { gap: 12px; border-bottom: 1px solid #ffffff1f; font-weight: 550; }
+.fu-viewer header span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fu-viewer .icon-button { background: #ffffff14; border-radius: 10px; }
+.fu-viewer .icon-button:hover { background: #ffffff2b; color: #fff; }
+.fu-viewer .icon-button:focus-visible { outline: 2px solid white; }
+.fu-viewer img { max-height: calc(90dvh - 74px); }
+
+@media (max-width: 400px), (max-height: 560px) {
+  .castle-assistant header { padding: 10px 12px; }
+  .castle-assistant header h2 { font-size: 16px; }
+  .assistant-body { padding: 12px; }
+  .assistant-intro { margin-top: 4px; }
+  .assistant-starters { margin-top: 12px; }
+  .castle-assistant footer { padding: 8px; }
+}
+@media (max-height: 440px) {
+  .castle-assistant { overflow-y: auto; }
+  .assistant-body { min-height: 92px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .upload-progress-panel[data-exiting="true"] {
+    animation: dock-out 180ms ease-in both;
+    pointer-events: none;
+  }
+  @keyframes dock-out {
+    to { opacity: 0; transform: translateY(8px); }
+  }
+  .team-menu > button::after, .assistant-starters svg:last-child, .progress-resume svg {
+    transition: translate 150ms ease-out;
+  }
+  .team-menu > button:hover::after { translate: 2px 0; }
+  .assistant-starters button:hover svg:last-child, .progress-resume:hover svg { translate: 1px -1px; }
+  .castle-assistant form { transition: border-color 160ms, box-shadow 160ms; }
+  .assistant-message, .assistant-starters, .assistant-proposal, .progress-symbol {
+    animation: surface-step-in 180ms ease-out backwards;
+  }
+  /* Native dialog closing restores focus immediately. Older browsers keep the entry keyframes. */
+  @supports (transition-behavior: allow-discrete) {
+    .castle-assistant {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(10px) scale(.98);
+      transform-origin: bottom right;
+      transition: opacity 160ms ease, transform 160ms ease, display 160ms allow-discrete;
+    }
+    .castle-assistant[open] {
+      opacity: 1;
+      pointer-events: auto;
+      transform: none;
+      animation: none;
+      transition-duration: 220ms;
+      transition-timing-function: cubic-bezier(.2,.8,.2,1);
+    }
+    @starting-style {
+      .castle-assistant[open] { opacity: 0; transform: translateY(12px) scale(.98); }
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.upload-progress-panel, .castle-assistant, .fu-viewer) button { transition: none; }
+}
+@media (forced-colors: active) {
+  .castle-assistant form:focus-within { outline: 2px solid Highlight; }
+}

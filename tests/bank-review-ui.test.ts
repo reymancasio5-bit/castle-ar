@@ -25,11 +25,75 @@ async function withImport(run:(root:any,makeFile:(rows:unknown[][],name?:string)
 }
 const upload=(root:any,files:File[])=>act(async()=>{await root.root.findByProps({'aria-label':'Choose Bank Files'}).props.onChange({target:{files}});});
 
+test('bank progress distinguishes picking files, resolving missing details, and reviewing without remounting an active field',async()=>withImport(async(root,makeFile,writes)=>{
+ const stage=()=>root.root.findAllByProps({'aria-current':'step'}).filter((node:any)=>typeof node.type==='string').map(text).join(' ');
+ const accountField=()=>root.root.findByProps({placeholder:'Enter the last 4 digits or full account number'});
+ assert.match(stage(),/files/i);
+ assert.equal(root.root.findAllByType('button').some((b:any)=>text(b).startsWith('Save ')),false);
+ await upload(root,[makeFile([['Date','Description','CAD$'],['2026-11-23','AIRBNB PAYMENTS 123456789012',25]],'incoming.csv')]);
+ assert.match(stage(),/details/i);
+ const account=accountField();
+ assert.ok(account.props.required);
+ await act(async()=>account.props.onChange({target:{value:'567'}}));
+ assert.equal(accountField().props['aria-invalid'],true);
+ await act(async()=>account.props.onChange({target:{value:'5678'}}));
+ assert.match(stage(),/review/i);
+ assert.equal(accountField(),account);
+ assert.equal(accountField().props['aria-invalid'],false);
+ assert.equal(writes(),0);
+}));
+
+test('a worksheet that needs details can be excluded without opening a source preview',async()=>withImport(async(root,makeFile,writes)=>{
+ await upload(root,[makeFile([['Date','Description','CAD$'],['2026-11-23','AIRBNB PAYMENTS 123456789012',25]])]);
+ const worksheet=root.root.findByType('fieldset');
+ const exclude=worksheet.findByProps({type:'checkbox'});
+ for(let parent=exclude.parent;parent;parent=parent.parent)assert.notEqual(parent.type,'details','Exclude must be visible');
+ await act(async()=>exclude.props.onChange({target:{checked:true}}));
+ assert.equal(worksheet.findAllByProps({required:true}).length,0);
+ assert.equal(writes(),0);
+}));
+
+test('dropping a recognized file clears the drag highlight and opens review directly',async()=>withImport(async(root,makeFile,writes)=>{
+ const target=()=>root.root.find((node:any)=>typeof node.type==='string'&&!!node.props.onDrop);
+ await act(async()=>target().props.onDragOver({preventDefault(){}}));
+ assert.match(target().props.className,/import-dropzone-active/);
+ const file=makeFile([['Date','Description','CAD$','Account'],['2026-11-23','AIRBNB PAYMENTS 123456789012',25,'5678']],'deposit.csv');
+ await act(async()=>{await target().props.onDrop({preventDefault(){},dataTransfer:{files:[file]}});});
+ assert.doesNotMatch(target().props.className,/import-dropzone-active/);
+ assert.match(text(root.root.findByProps({'aria-current':'step'})),/review/i);
+ assert.match(text(target()),/deposit\.csv/);
+ assert.equal(writes(),0);
+}));
+
+test('recognized bank worksheets stay available in a disclosure while matches remain visible',async()=>withImport(async(root,makeFile,writes)=>{
+ const rows=[['Date','Description','CAD$','Account'],['2026-11-23','AIRBNB PAYMENTS 123456789012',25,'5678']];
+ await upload(root,[makeFile(rows,'a.xlsx'),makeFile(rows,'b.xlsx')]);
+ const sources=root.root.findAllByType('details').find((item:any)=>item.findAllByType('fieldset').length===2);
+ assert.ok(sources);
+ assert.ok(!sources.props.open);
+ assert.match(text(sources),/a\.xlsx/);
+ assert.match(text(sources),/b\.xlsx/);
+ assert.equal(sources.findAllByProps({'aria-label':'Platform Deposit Matches'}).length,0);
+ assert.ok(root.root.findByProps({'aria-label':'Platform Deposit Matches'}));
+ assert.equal(writes(),0);
+}));
+
+test('the bank review pager announces the visible range when the user changes pages',async()=>withImport(async(root,makeFile,writes)=>{
+ const rows=[['Date','Description','CAD$','Account'],...Array.from({length:21},(_,i)=>['2026-11-23',`AIRBNB PAYMENTS 1234567890${10+i}`,25,'5678'])];
+ await upload(root,[makeFile(rows)]);
+ const pager=root.root.findByType('nav');
+ const range=()=>text(pager.findByProps({role:'status'}));
+ assert.match(range(),/1\s*–\s*20.*21/);
+ await act(async()=>pager.findAllByType('button').find((b:any)=>text(b)==='Next').props.onClick());
+ assert.match(range(),/^21\s+Of\s+21$/);
+ assert.equal(writes(),0);
+}));
+
 test('entering only four account digits automatically enables a matching bank import',async()=>withImport(async(root,makeFile,writes)=>{
  await upload(root,[makeFile([['Date','Description','CAD$'],['2026-11-23','AIRBNB PAYMENTS 000000123456789',25]],'bank.csv')]);
  const account=root.root.findAllByType('input').find((node:any)=>node.props.autoComplete==='off'&&node.props.inputMode==='numeric');
  await act(async()=>account.props.onChange({target:{value:'5678'}}));
- const save=root.root.findAllByType('button').find((node:any)=>text(node)==='Save 1 Payment Rows');
+ const save=root.root.findAllByType('button').find((node:any)=>text(node)==='Save 1 Payment Row');
  assert.ok(save);assert.equal(save.props.disabled,false);
  await act(async()=>save.props.onClick());assert.equal(writes(),1);
 }));
@@ -37,7 +101,7 @@ test('entering only four account digits automatically enables a matching bank im
 test('a four-digit PDF account proceeds without requesting a full account number',async()=>withImport(async(root,_makeFile,writes)=>{
  await upload(root,[new File(['PDF reader adapter input'],'statement.pdf')]);
  assert.equal(root.root.findAllByType('input').filter((node:any)=>node.props.inputMode==='numeric').length,0);
- const save=root.root.findAllByType('button').find((node:any)=>text(node)==='Save 1 Payment Rows');
+ const save=root.root.findAllByType('button').find((node:any)=>text(node)==='Save 1 Payment Row');
  assert.ok(save);assert.equal(save.props.disabled,false);
  await act(async()=>save.props.onClick());assert.equal(writes(),1);
 },true,undefined,'November 1, 2026 to November 30, 2026\nAccount number: 5678\nCurrency: CAD\n23 Nov AIRBNB PAYMENTS 000000123456789\t\t25.00\t100.00'));
@@ -60,7 +124,7 @@ for(const sourceAccount of ['1234-5678','5678'])for(const extension of ['xlsx','
  await upload(root,[makeFile(rows,`bank.${extension}`)]);
  assert.equal(root.root.findAllByType('select').filter((select:any)=>/Column For/.test(select.props['aria-label']??'')).length,0);
  assert.doesNotMatch(text(root.toJSON()),/Continue To Review|Review Or Adjust Columns/);
- const save=root.root.findAllByType('button').find((button:any)=>text(button)==='Save 1 Payment Rows');
+ const save=root.root.findAllByType('button').find((button:any)=>text(button)==='Save 1 Payment Row');
  assert.equal(save.props.disabled,false);
  await act(async()=>save.props.onClick());
  assert.equal(writes(),1);
@@ -73,7 +137,7 @@ for(const [bank,pdfText] of [
  await upload(root,[new File(['PDF reader adapter input'],'statement.pdf')]);
  assert.equal(root.root.findAllByType('select').length,0);
  assert.doesNotMatch(text(root.toJSON()),/Continue To Review|Review Or Adjust Columns/);
- const save=root.root.findAllByType('button').find((button:any)=>text(button)==='Save 1 Payment Rows');
+ const save=root.root.findAllByType('button').find((button:any)=>text(button)==='Save 1 Payment Row');
  assert.ok(save);assert.equal(save.props.disabled,false);
  await act(async()=>save.props.onClick());assert.equal(writes(),1);
 },true,undefined,pdfText));
@@ -96,7 +160,7 @@ test('missing currency and account require explicit review before submission',as
  await act(async()=>account.props.onChange({target:{value:'12345678'}}));
  await act(async()=>root.root.findByProps({'aria-label':'Currency For Transactions'}).props.onChange({target:{value:'CAD'}}));
  assert.doesNotMatch(text(root.toJSON()),/Continue To Review/);
- assert.equal(root.root.findAllByType('button').find((b:any)=>text(b)==='Save 1 Payment Rows').props.disabled,false);
+ assert.equal(root.root.findAllByType('button').find((b:any)=>text(b)==='Save 1 Payment Row').props.disabled,false);
  assert.equal(writes(),0);
 }));
 
@@ -158,7 +222,7 @@ test('a partially allocated receipt can select a smaller subset of its single su
  await upload(root,[makeFile([['Date','Description','CAD$','Account'],['2026-11-23','AIRBNB PAYMENTS 123456789011',100,'12345678']])]);
  assert.match(text(root.toJSON()),/exceed the remaining receipt amount/);
  await act(async()=>root.root.findByProps({'aria-label':'Select Payout partial-0 For 123456789011'}).props.onChange({target:{checked:true}}));
- assert.equal(root.root.findAllByType('button').find((button:any)=>text(button)==='Save 1 Payment Rows').props.disabled,false);
+ assert.equal(root.root.findAllByType('button').find((button:any)=>text(button)==='Save 1 Payment Row').props.disabled,false);
  await act(async()=>root.root.findByProps({'aria-label':'Select Payout partial-0 For 123456789011'}).props.onChange({target:{checked:false}}));
  assert.equal(root.root.findAllByType('button').find((button:any)=>text(button).startsWith('Save ')).props.disabled,true);
  assert.equal(writes(),0);

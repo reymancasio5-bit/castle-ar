@@ -1,0 +1,103 @@
+/* Bank files can advance straight from upload to review, with source checks in place. */
+.bank-statement-modal .import-file-bar.import-dropzone-active {
+  border-color: var(--accent);
+  background: #e5f5ec;
+}
+.bank-statement-modal .bank-mapping-sheet {
+  border-color: var(--line);
+  border-radius: 12px;
+  padding: 10px 16px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  background: white;
+  overflow-wrap: anywhere;
+}
+.bank-mapping-sheet legend { max-width: 100%; padding-inline: 5px; color: var(--ink); }
+.bank-sheet-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+}
+.bank-sheet-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: #e5f5ec;
+  color: var(--accent);
+  font-size: 12px;
+}
+.bank-sheet-state[data-state="attention"] { color: #87500e; background: #fff4db; }
+.bank-sheet-state[data-state="excluded"] { color: var(--copy); background: #f1f4f3; }
+.bank-sheet-heading .bank-exclude-sheet {
+  min-height: 36px;
+  margin: 0;
+  cursor: pointer;
+  color: var(--copy);
+  gap: 7px;
+}
+.bank-statement-modal .bank-column-details { margin-top: 8px; }
+.bank-recognized-sheets {
+  margin: 12px 0;
+  background: var(--wash);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 14px;
+}
+.bank-recognized-sheets > summary, .bank-column-details > summary {
+  padding-block: 12px;
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 20px;
+}
+.bank-statement-modal .bank-file-recognition, .bank-statement-modal .bank-mapping-fields small {
+  font-size: 12px;
+  color: var(--copy);
+}
+.bank-statement-modal .bank-mapping-fields label { min-width: 0; }
+body dialog.bank-statement-modal .bank-mapping-fields input[aria-invalid="true"] {
+  border-color: #b34537;
+  box-shadow: 0 0 0 3px #b3453717;
+}
+.bank-statement-modal .bank-mapping-fields input[aria-invalid="true"] + small { color: #a3332f; }
+.bank-statement-modal .bank-source-summary .import-counts > div {
+  font-variant-numeric: tabular-nums;
+  background: var(--wash);
+  border-color: var(--line);
+}
+.bank-source-summary .import-counts [data-tone="ready"] strong { color: var(--accent); }
+.bank-source-summary .import-counts [data-tone="review"] strong { color: #94550e; }
+.bank-statement-modal .bank-source-summary .import-counts span, .bank-statement-modal .bank-save-summary {
+  font-size: 12px;
+  color: var(--copy);
+  overflow-wrap: anywhere;
+}
+.bank-statement-modal .bank-currency-totals > div {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 16px;
+  border-color: var(--line);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.bank-statement-modal .bank-currency-totals strong { margin-inline-end: auto; color: var(--accent); }
+.bank-statement-modal .import-section-heading h3 { margin: 0; }
+.bank-statement-modal .import-section-heading > span { color: var(--copy); font-size: 12px; }
+.bank-statement-modal .bank-platform-table td small { color: var(--copy); font-size: 12px; }
+.bank-statement-modal .bank-platform-table .import-status { font-size: 12px; overflow-wrap: anywhere; }
+.bank-statement-modal .bank-save-summary:last-child { text-align: right; }
+@media (max-width: 780px) {
+  .bank-statement-modal .bank-save-summary:last-child { text-align: left; }
+  .bank-statement-modal .import-footer > button { flex: 1 1 auto; white-space: normal; }
+  .bank-sheet-heading .bank-exclude-sheet { min-height: 44px; }
+}
+@media (max-width: 480px) {
+  .bank-statement-modal .bank-mapping-sheet { padding: 10px; }
+  .bank-statement-modal .bank-currency-totals > div { flex-direction: column; }
+}

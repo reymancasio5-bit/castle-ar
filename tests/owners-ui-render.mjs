@@ -3,7 +3,7 @@ import {createServer} from 'vite';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {act,create} from 'react-test-renderer';
-const server=await createServer({server:{middlewareMode:true},appType:'custom'});
+const server=await createServer({cacheDir:'node_modules/.vite-owners-ui-render',optimizeDeps:{noDiscovery:true,include:[]},server:{middlewareMode:true,watch:null,hmr:false},appType:'custom'});
 try{
  const {default:PropertyOwners}=await server.ssrLoadModule('/src/PropertyOwners.tsx');
  const {default:OwnerPaymentReview,parseAllocations}=await server.ssrLoadModule('/src/OwnerPaymentReview.tsx');
@@ -18,11 +18,15 @@ try{
  const html=renderToStaticMarkup(React.createElement(PropertyOwners,props));
  for(const label of ['Property Owners','Sample Owner','Edit Owner','Assigned Properties','Owner Payment History','Import Bank Statement',properties[0].name])assert.ok(html.includes(label),label);
  const noBackend=renderToStaticMarkup(React.createElement(PropertyOwners,{...props,snapshot:{...snapshot,ownerSchema:undefined}}));assert.ok(noBackend.includes('Update the Google Apps Script'));
- const deposit={kind:'owner',ownerName:owner.bankName,account:'5864',date:'2026-11-01',reference:'C1TEST123',source:'test.pdf',amountCents:10000};
+ const deposit={kind:'owner',ownerName:owner.bankName,account:'5864',accountIdentity:'12345864',currency:'CAD',date:'2026-11-01',reference:'C1TEST123',source:'test.pdf',amountCents:10000};
  const row=matchOwnerDeposits([deposit],month,[owner],[])[0];
  const reviewProps={row,values:{[properties[0].id]:'40.00',[properties[1].id]:'60.00'},skipped:false,disabled:false,onChange:()=>{},onSkip:()=>{}};
  const review=renderToStaticMarkup(React.createElement(OwnerPaymentReview,reviewProps));
- for(const label of ['Allocate this deposit','Skip this deposit','Remaining:','C1TEST123','40.00','60.00'])assert.ok(review.includes(label),label);
+ for(const label of ['Skip this deposit','Reference: C1TEST123','Apply Now: 100.00','Unallocated: 0.00'])assert.ok(review.includes(label),label);
+ for(const [property,amount] of [[properties[0],'40.00'],[properties[1],'60.00']]){
+  const field=review.match(/<input\b[^>]*>/g).find(input=>input.includes(`aria-label="Allocate to ${property.name} - ${month.label}"`));
+  assert.ok(field?.includes(`value="${amount}"`),`Allocation for ${property.name} should be ${amount}`);
+ }
  const skippedHtml=renderToStaticMarkup(React.createElement(OwnerPaymentReview,{...reviewProps,skipped:true,error:'Resolve owner'}));
  assert.ok(skippedHtml.includes('Edit'));assert.ok(!skippedHtml.includes('Resolve owner'));assert.ok(!skippedHtml.includes('owner-allocation-result'));
  globalThis.IS_REACT_ACT_ENVIRONMENT=true;
@@ -43,7 +47,10 @@ try{
  assert.throws(()=>parseAllocations({id:'-1'}));assert.throws(()=>parseAllocations({id:'1.001'}));
  snapshot=await api.save(snapshot.revision,[{...deposit,kind:'importOwnerTransfer',ownerId:owner.id,monthId:month.id,bankName:deposit.ownerName,allocations:splits}]);
  const history=renderToStaticMarkup(React.createElement(PropertyOwners,{...props,snapshot}));assert.ok(history.includes('C1TEST123'));
- const modal=renderToStaticMarkup(React.createElement(BankStatementImport,{snapshot,month,onClose:()=>{},onApply:async()=>{},supported:true}));assert.ok(modal.includes('owner e-Transfer'));
+ const modal=renderToStaticMarkup(React.createElement(BankStatementImport,{snapshot,month,onClose:()=>{},onApply:async()=>{},supported:true}));
+ assert.ok(modal.includes('owner e-Transfer'));
+ assert.ok(modal.includes(month.label));
+ assert.match(modal,/<input[^>]+type="file"[^>]+aria-label="Choose Bank Files"/);
  const demoApi=createPreviewApi(true);const demo=await demoApi.read();
  const demoDeposit={...deposit,ownerName:'BIJOU DEMO OWNER',amountCents:2311};
  const demoRow=matchOwnerDeposits([demoDeposit],demo.months[0],demo.owners,[],demo.months)[0];

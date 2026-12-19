@@ -11,6 +11,9 @@ import './interactions.css';
 import './motion.css';
 import './filter-controls.css';
 import './dropdown-icons.css';
+import './dialogs.css';
+import './bank-dialog.css';
+import './floating-surfaces.css';
 declare global { interface Window { CASTLE_CONFIG?: { n8nWebhookUrl?:string; appsScriptUrl?:string } } }
 function storedEndpoint(){
  if(import.meta.env.DEV && new URLSearchParams(window.location.search).get('preview')==='1') return '';

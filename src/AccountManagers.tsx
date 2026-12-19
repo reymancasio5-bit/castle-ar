@@ -82,10 +82,10 @@ export default function AccountManagers({snapshot,monthId,onSave,onDirtyChange,o
  });
  const unknown=allListings.filter(x=>x.property.manager&&!x.property.managerId);
  return <section className="am-workspace" aria-label="Account Managers">
-  <Presence present={!!deleteTarget}>{deleteTarget&&createPortal(<Dialog title="Delete Account Manager" className="am-delete-dialog" busy={saving} onClose={cancelDelete}>
+  <Presence present={!!deleteTarget}>{deleteTarget&&createPortal(<Dialog icon={Trash2} title="Delete Account Manager" className="am-delete-dialog" busy={saving} onClose={cancelDelete}>
    <div className="am-delete-content"><p>Permanently delete <strong>{deleteTarget.name}</strong>? Their profile will be removed from Account Managers. This cannot be undone.</p>
     {error&&<p className="form-error" role="alert">{error}</p>}
-    <div className="am-delete-actions"><button className="button secondary" disabled={saving} onClick={cancelDelete}>Cancel</button><button className="button primary am-confirm-delete" disabled={saving} onClick={()=>void deleteManager()}><Trash2 size={16}/>{saving?'Deleting?':'Delete Manager'}</button></div>
+    <div className="am-delete-actions"><button className="button secondary" disabled={saving} onClick={cancelDelete}>Cancel</button><button className="button primary am-confirm-delete" disabled={saving} onClick={()=>void deleteManager()}><Trash2 size={16}/>{saving?'Deleting…':'Delete Manager'}</button></div>
    </div>
   </Dialog>,document.body)}</Presence>
   {unknown.length>0&&<div className="am-warning" role="status">{unknown.length} listing assignments use unregistered names. Add those managers here, then choose their records in Follow-ups: {[...new Set(unknown.map(x=>x.property.manager))].join(', ')}.</div>}
