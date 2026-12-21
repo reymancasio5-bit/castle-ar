@@ -5,7 +5,7 @@ import {useExiting} from './Presence';
 import type {Change,Month,Snapshot,OwnerTransfer} from './types';
 import {matchStatement,parseStatement,type BankDeposit,type BankImportExclusion,type BankImportResult} from './bank-statement';
 import {netBalance} from './domain';
-import {matchOwnerDeposits,applyOwnerChange,ownerDepositSkipped,ownerBankNames} from './owners';
+import {matchOwnerDeposits,applyOwnerChange,ownerDepositSkipped,ownerBankNames,firstReportingMonth,parsePriorPeriods,type PriorPeriodDraft} from './owners';
 import OwnerPaymentReview,{allocationDraft,parseAllocations} from './OwnerPaymentReview';
 import {BankImportReviewRequired,prepareFreshBankImport,remapBankAllocationDrafts} from './import-save.ts';
 import {runProgress,type ReportProgress} from './operation-progress';
@@ -36,6 +36,8 @@ export default function BankStatementImport({month:initialMonth,onClose,onApply,
  const protectedBackend=supported&&snapshot?.bankReceiptSchema===1&&Array.isArray(snapshot.bankReceipts);
  useEffect(()=>{const el=dialog.current;if(background.minimized)el?.close();else if(el&&!el.open)el.showModal();},[background.minimized]);
  const [allocations,setAllocations]=useState<Record<number,Record<string,string>>>({}),[skipped,setSkipped]=useState<Record<number,boolean>>({});
+ const [priorPeriods,setPriorPeriods]=useState<Record<number,PriorPeriodDraft[]>>({});
+ const firstMonth=useMemo(()=>firstReportingMonth(snapshot?.months??[]),[snapshot]);
  const [depositEdits,setDepositEdits]=useState<Record<number,{ownerName:string;reference:string}>>({});
  const pdfSources=useMemo(()=>[...new Set([...pdfResult.deposits,...(pdfResult.excluded??[])].map(row=>row.source))].map(source=>{
   const rows=[...pdfResult.deposits,...(pdfResult.excluded??[])].filter(row=>row.source===source);
@@ -62,8 +64,13 @@ export default function BankStatementImport({month:initialMonth,onClose,onApply,
     if(!validSourceAccount(row.deposit.account,row.deposit.accountIdentity)||!row.deposit.currency)throw new Error('Confirm the source account and currency before allocating this deposit.');
     if(!row.owner)throw new Error('Choose a configured statement name, or add the owner and property mapping in Property Owners.');
     if(!row.deposit.reference)throw new Error('Enter the authentic transaction reference from the bank details. If it is absent, obtain a detailed export or skip this deposit.');
-    if(!row.properties.length)throw new Error('Map this owner to an AR property, then import again.');
-    const split=parseAllocations(allocations[index]??allocationDraft(row)).map(a=>{const target=row.properties.find(p=>p.id===a.propertyId);if(!target)throw new Error('Choose a mapped property and month.');return {...a,...(working.ownerAllocationSchema===1?{monthId:target.monthId}:{})};});
+    if(!row.properties.length&&(!row.owner.propertyNames.length||working.ownerPriorPeriodSchema!==1))throw new Error('Map this owner to an AR property, then import again.');
+    const monthly=parseAllocations(allocations[index]??allocationDraft(row)).map(a=>{
+     const target=row.properties.find(p=>p.id===a.propertyId);
+     if(!target)throw new Error('Choose a mapped property and month.');
+     return {...a,...(working.ownerAllocationSchema===1?{monthId:target.monthId}:{})};
+    });
+    const split=[...monthly,...parsePriorPeriods(priorPeriods[index]??[])];
     if(!split.length)throw new Error('Choose the property amounts for this deposit, or skip it for now.');
     const applyNow=split.reduce((sum,a)=>sum+a.amountCents,0);
     if(applyNow>row.remainingCents)throw new Error('Allocated amounts cannot exceed the available receipt balance.');
@@ -74,7 +81,7 @@ export default function BankStatementImport({month:initialMonth,onClose,onApply,
    }catch(error){errors[index]=error instanceof Error?error.message:'Review this payment.';}
   });
   return {changes,errors,notes,balancePreview:working&&Object.keys(errors).length===0?Object.fromEntries(working.months.flatMap(m=>m.properties.map(p=>[p.id,netBalance(p)]))):null};
- },[ownerRows,allocations,skipped,snapshot,month.id]);
+ },[ownerRows,allocations,priorPeriods,skipped,snapshot,month.id]);
  const changes=[...result.changes,...ownerReview.changes];
  const invalidPdfAccount=(source:string)=>{
   const account=sourceDetails[source]?.account??'',identity=account.replace(/\D/g,'');
@@ -86,11 +93,12 @@ export default function BankStatementImport({month:initialMonth,onClose,onApply,
  const unreadable=fileFailures.some(file=>!file.excluded);
  const hasUnresolved=Object.keys(ownerReview.errors).length>0||unreadable||missingPdfDetails;
  const rowCount=result.changes.length+ownerReview.changes.reduce((sum,c)=>sum+(c.kind==='importOwnerTransfer'?c.allocations.length:0),0);
- const needsDetails=ownerRows.filter(row=>!row.duplicate&&!row.allocations.length).length+result.rows.filter(row=>row.status!=='Ready'&&!/already|duplicate/i.test(row.status)).length;
+ const hasPriorPeriods=ownerReview.changes.some(c=>c.kind==='importOwnerTransfer'&&c.allocations.some(a=>a.priorPeriod!==undefined));
+ const needsDetails=ownerRows.filter((row,index)=>!row.duplicate&&!ownerReview.notes[index]&&skipped[index]!==true).length+result.rows.filter(row=>row.status!=='Ready'&&!/already|duplicate/i.test(row.status)).length;
  const currentOwnerPage=Math.min(ownerPage,Math.max(0,Math.ceil(ownerRows.length/BANK_REVIEW_PAGE_SIZE)-1));
  const statementNames=useMemo(()=>(snapshot?.owners??[]).flatMap(owner=>ownerBankNames(owner.bankName)),[snapshot?.owners]);
  useEffect(()=>{const el=dialog.current;el?.showModal();return()=>el?.close();},[]);
- function resetChoices(){setAllocations({});setSkipped({});setDepositEdits({});setSelections({});setOwnerPage(0);}
+ function resetChoices(){setAllocations({});setPriorPeriods({});setSkipped({});setDepositEdits({});setSelections({});setOwnerPage(0);}
  async function files(files:FileList|File[]|null){
   if(!files?.length||busy||saving)return;
   await runProgress(`Reading ${files.length} Bank File${files.length===1?'':'s'}`,report=>readFiles(files,report)).catch(()=>{});
@@ -184,7 +192,8 @@ export default function BankStatementImport({month:initialMonth,onClose,onApply,
  }
  const step=!fileLabel?1:!reviewed||unreadable||missingPdfDetails?2:3;
  const canSave=protectedBackend&&reviewed&&changes.length>0&&rowCount<=500&&!hasUnresolved&&!needsSuffixBackend&&!busy&&!saving;
- const saveLabel=rowCount?`Save ${rowCount} Payment ${rowCount===1?'Row':'Rows'}`:'Save Payments';
+ const countLabel=hasPriorPeriods?(rowCount===1?'Allocation':'Allocations'):(rowCount===1?'Payment Row':'Payment Rows');
+ const saveLabel=rowCount?`Save ${rowCount} ${countLabel}`:'Save Payments';
  const saveSummary=busy?'Reading bank files…':saving?'Waiting for database confirmation…'
   :!protectedBackend?'Update the Apps Script deployment before saving bank imports.'
   :error?error
@@ -196,7 +205,7 @@ export default function BankStatementImport({month:initialMonth,onClose,onApply,
   :Object.keys(ownerReview.errors).length?'Complete or skip the highlighted owner allocations.'
   :rowCount>500?'More than 500 payment rows match. Import fewer files.'
   :reviewed&&!rowCount?'No payment rows are ready to save. Review the matches and exclusions.'
-  :reviewed?`${rowCount} payment ${rowCount===1?'row':'rows'} ready to save.`:'You can review every match before saving.';
+  :reviewed?`${rowCount} ${countLabel.toLowerCase()} ready to save.`:'You can review every match before saving.';
  return <dialog ref={dialog} className="import-modal bank-statement-modal" data-exiting={exiting} inert={exiting}
   aria-labelledby="bank-import-title" aria-describedby="bank-import-description"
   onCancel={e=>{e.preventDefault();if(!busy&&!saving&&!exiting)onClose();}}>
@@ -245,8 +254,28 @@ export default function BankStatementImport({month:initialMonth,onClose,onApply,
     </fieldset>)}
    </section>}
    {warnings.length>0&&<details className="import-warning"><summary>Import Notes ({warnings.length})</summary><ul>{warnings.map((warning,index)=><li key={index}>{warning}</li>)}</ul></details>}
-   {reviewed&&<div className="import-step-content"><BankSourceSummary deposits={reviewDeposits} excluded={reviewExcluded} ready={rowCount} needsDetails={needsDetails}/><BankExcludedCredits rows={reviewExcluded} onReviewOwner={reviewExcludedOwner} disabled={busy||saving}/>{!deposits.length&&<p>No supported deposits are ready to match. Review excluded credits and source details above.</p>}<BankPlatformMatches rows={result.rows} selections={selections} disabled={busy||saving} onSelect={(key,value)=>setSelections(previous=>({...previous,[key]:value}))}/></div>}
-   {reviewed&&ownerRows.length>0&&<section aria-labelledby="bank-owner-title"><div className="import-section-heading"><h3 id="bank-owner-title">Owner Payments</h3><span>{ownerRows.length} {ownerRows.length===1?'Deposit':'Deposits'} · {ownerReview.changes.length} Ready</span></div><p className="owner-help">Only exact, unique matches are preselected. Choose Edit to confirm a sender and bank reference, then split the payment across properties or months. Any remainder stays on the receipt.</p>{snapshot?.ownerAllocationSchema!==1&&<p className="import-warning">Update the Apps Script deployment to allocate a deposit across reporting months.</p>}{ownerRows.slice(currentOwnerPage*BANK_REVIEW_PAGE_SIZE,(currentOwnerPage+1)*BANK_REVIEW_PAGE_SIZE).map((row,offset)=>{const index=currentOwnerPage*BANK_REVIEW_PAGE_SIZE+offset;return <OwnerPaymentReview key={index} row={row} referenceEditable={!originalOwnerDeposits[index]?.reference} balancePreview={ownerReview.balancePreview} transactionNote={ownerReview.notes[index]} values={allocations[index]??allocationDraft(row)} skipped={ownerDepositSkipped(row,skipped[index])} statementNames={statementNames} onEditDeposit={edit=>{setDepositEdits(previous=>({...previous,[index]:edit}));setAllocations(previous=>({...previous,[index]:{}}));setSkipped(previous=>({...previous,[index]:false}));}} disabled={busy||saving} error={ownerReview.errors[index]} onChange={values=>setAllocations(previous=>({...previous,[index]:values}))} onSkip={skip=>setSkipped(previous=>({...previous,[index]:skip}))}/>;})}<BankReviewPager page={currentOwnerPage} total={ownerRows.length} onPage={setOwnerPage} label="Owner Payment Pages"/></section>}
+   {reviewed&&<div className="import-step-content"><BankSourceSummary deposits={reviewDeposits} excluded={reviewExcluded} hasPriorPeriods={hasPriorPeriods} ready={rowCount} needsDetails={needsDetails}/><BankExcludedCredits rows={reviewExcluded} onReviewOwner={reviewExcludedOwner} disabled={busy||saving}/>{!deposits.length&&<p>No supported deposits are ready to match. Review excluded credits and source details above.</p>}<BankPlatformMatches rows={result.rows} selections={selections} disabled={busy||saving} onSelect={(key,value)=>setSelections(previous=>({...previous,[key]:value}))}/></div>}
+   {reviewed&&ownerRows.length>0&&<section aria-labelledby="bank-owner-title">
+    <div className="import-section-heading"><h3 id="bank-owner-title">Owner Payments</h3><span>{ownerRows.length} {ownerRows.length===1?'Deposit':'Deposits'} · {ownerReview.changes.length} Ready</span></div>
+    <p className="owner-help">Only exact, unique matches are preselected. Choose Edit to confirm a sender and bank reference, then split the payment across properties or months. {snapshot?.ownerPriorPeriodSchema===1&&'Use Add Prior Period Payment for charges before the first reporting month. '}Any remainder stays on the receipt.</p>
+    {snapshot?.ownerAllocationSchema!==1&&<p className="import-warning">Update the Apps Script deployment to allocate a deposit across reporting months.</p>}
+    {ownerRows.slice(currentOwnerPage*BANK_REVIEW_PAGE_SIZE,(currentOwnerPage+1)*BANK_REVIEW_PAGE_SIZE).map((row,offset)=>{
+     const index=currentOwnerPage*BANK_REVIEW_PAGE_SIZE+offset;
+     return <OwnerPaymentReview key={index} row={row} referenceEditable={!originalOwnerDeposits[index]?.reference}
+      balancePreview={ownerReview.balancePreview} transactionNote={ownerReview.notes[index]} values={allocations[index]??allocationDraft(row)}
+      firstMonth={firstMonth} priorPeriods={priorPeriods[index]}
+      onPriorPeriodsChange={snapshot?.ownerPriorPeriodSchema===1?values=>setPriorPeriods(previous=>({...previous,[index]:values})):undefined}
+      skipped={ownerDepositSkipped(row,skipped[index])} statementNames={statementNames} onEditDeposit={edit=>{
+       setDepositEdits(previous=>({...previous,[index]:edit}));
+       setAllocations(previous=>({...previous,[index]:{}}));
+       setPriorPeriods(previous=>({...previous,[index]:[]}));
+       setSkipped(previous=>({...previous,[index]:false}));
+      }}
+      disabled={busy||saving} error={ownerReview.errors[index]} onChange={values=>setAllocations(previous=>({...previous,[index]:values}))}
+      onSkip={skip=>setSkipped(previous=>({...previous,[index]:skip}))}/>;
+    })}
+    <BankReviewPager page={currentOwnerPage} total={ownerRows.length} onPage={setOwnerPage} label="Owner Payment Pages"/>
+   </section>}
    {rowCount>500&&<div className="import-warning">More than 500 payment rows match. Import fewer files at a time.</div>}
   </div>
   <footer className="import-footer">

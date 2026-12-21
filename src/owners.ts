@@ -1,7 +1,7 @@
 import {compatibleAccountIdentity,sameBankReference,snapshotAccountDirectory,validSourceAccount} from './bank-account.ts';
-import type {BankReceipt,Change,Month,OwnerChange,OwnerTransfer,PropertyOwner,Snapshot} from './types.ts';
+import type {BankReceipt,Change,Month,OwnerChange,OwnerTransfer,PriorPeriodAllocation,PropertyOwner,Snapshot} from './types.ts';
 import type {BankDeposit} from './bank-statement.ts';
-import {balance} from './domain.ts';
+import {balance,parseMoney} from './domain.ts';
 
 export const ownerKey=(value:string)=>value.trim().replace(/\s+/g,' ').toLowerCase();
 export const ownerBankNames=(value:string)=>value.split(/\r?\n/).map(name=>name.trim()).filter(Boolean);
@@ -25,18 +25,42 @@ const clean=(value:unknown,label:string,max=160,required=true,multiline=false):s
  return text;
 };
 const positive=(amount:number)=>Number.isSafeInteger(amount)&&amount>0&&amount<=999999999999;
+export type PriorPeriodDraft={propertyName:string;priorPeriod:string;amount:string};
+const validPeriod=(value:string)=>typeof value==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(value)&&value>='1900-01';
+export const firstReportingMonth=(months:Month[])=>months.map(m=>m.month).filter(validPeriod).sort()[0];
+const monthFormat=new Intl.DateTimeFormat('en-US',{month:'long',year:'numeric',timeZone:'UTC'});
+export const priorPeriodLabel=(period:string)=>validPeriod(period)?monthFormat.format(new Date(period+'-01T00:00:00Z')):period;
+
+export function parseOwnerAmount(value:string):number {
+ if(!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(value.trim()))throw new Error('Use a positive amount with no more than two decimal places.');
+ const cents=parseMoney(value);
+ if(cents===null||cents<=0)throw new Error('Enter a positive amount for each allocation, or leave it blank.');
+ return cents;
+}
+export function parsePriorPeriods(drafts:PriorPeriodDraft[]):PriorPeriodAllocation[]{
+ return drafts.map(({propertyName,priorPeriod,amount})=>{
+  if(!propertyName.trim())throw new Error('Choose a property for each prior period payment.');
+  if(!validPeriod(priorPeriod))throw new Error('Choose a valid month and year for each prior period payment.');
+  if(!amount.trim())throw new Error('Enter a prior period amount or remove the entry.');
+  return {propertyName,priorPeriod,amountCents:parseOwnerAmount(amount)};
+ });
+}
 export const ownerTransferAllocated=(transfer:Pick<OwnerTransfer,'allocations'>)=>transfer.allocations.reduce((sum,a)=>sum+a.amountCents,0);
 export const ownerTransferRemaining=(transfer:Pick<OwnerTransfer,'amountCents'|'allocations'>)=>transfer.amountCents-ownerTransferAllocated(transfer);
 const receiptMoney=(cents:number)=>`${cents<0?'-':''}${Math.floor(Math.abs(cents)/100).toLocaleString('en-US')}.${String(Math.abs(cents)%100).padStart(2,'0')}`;
 export function ownerReceiptNote(receipt:Pick<OwnerTransfer,'currency'|'amountCents'|'allocations'> & {monthId?:string},months?:Pick<Month,'id'|'label'>[]):string {
  const currency=receipt.currency?receipt.currency+' ':'',allocated=ownerTransferAllocated(receipt);
  const monthLabels=new Map(months?.map(month=>[month.id,month.label]));
- const details=receipt.allocations.slice(0,10).map(a=>{const monthId=a.monthId??receipt.monthId??'Unspecified Month';return `[${monthLabels.get(monthId)??monthId}] ${a.propertyName}: ${currency}${receiptMoney(a.amountCents)}`;}).join('; ');
+ const details=receipt.allocations.slice(0,10).map(a=>{
+  const monthId=a.monthId??receipt.monthId??'Unspecified Month';
+  const label=a.priorPeriod!==undefined?'Prior Period Payment - '+priorPeriodLabel(a.priorPeriod):monthLabels.get(monthId)??monthId;
+  return `[${label}] ${a.propertyName}: ${currency}${receiptMoney(a.amountCents)}`;
+ }).join('; ');
  const extra=receipt.allocations.length>10?` ${receipt.allocations.length-10} more allocation${receipt.allocations.length===11?'':'s'}.`:'';
  return `Received ${currency}${receiptMoney(receipt.amountCents)}; allocated ${currency}${receiptMoney(allocated)}; unallocated ${currency}${receiptMoney(receipt.amountCents-allocated)}.${details?` Allocations: ${details}.`:''}${extra}`;
 }
 type StoredAllocation=OwnerTransfer['allocations'][number];
-const allocationSignature=(a:StoredAllocation,monthId:string)=>JSON.stringify([a.monthId??monthId,ownerKey(a.propertyName),a.amountCents]);
+const allocationSignature=(a:StoredAllocation,monthId:string)=>JSON.stringify([a.priorPeriod??null,a.monthId??monthId,ownerKey(a.propertyName),a.amountCents]);
 export function ownerTransferOperationApplied(transfer:OwnerTransfer,priorAllocatedCents:number,allocations:StoredAllocation[]):boolean {
  if(!Number.isSafeInteger(priorAllocatedCents)||priorAllocatedCents<0||!allocations.length)return false;
  let sum=0,start=0;
@@ -68,8 +92,22 @@ export function prepareOwnerTransfer(snapshot:Snapshot,c:Extract<OwnerChange,{ki
  const source=clean(c.source,'statement source',240);
  if(existing&&(existing.ownerId!==owner.id||existing.account!==account||!compatibleAccountIdentity(existing.accountIdentity,c.accountIdentity)||existing.currency!==c.currency||existing.date!==c.date||existing.amountCents!==c.amountCents||ownerKey(existing.bankName)!==ownerKey(bankName)||ownerKey(existing.reference)!==ownerKey(reference)))throw new Error('The original owner receipt evidence has changed. Review the statement.');
  const seen=new Set<string>(),names=new Set<string>();
- const allocations=c.allocations.map(a=>{
-  if(!a||!positive(a.amountCents)||seen.has(a.propertyId))throw new Error('Use positive allocations with each property only once.');
+ const firstMonth=firstReportingMonth(snapshot.months);
+ const allocations=c.allocations.map<StoredAllocation>(a=>{
+  if(!a||!positive(a.amountCents))throw new Error('Use positive allocations with each property only once.');
+  if(a.priorPeriod!==undefined){
+   if(snapshot.ownerPriorPeriodSchema!==1)throw new Error('Update the backend before saving prior period payments.');
+   if(a.monthId!==undefined||a.propertyId!==undefined||!validPeriod(a.priorPeriod)||!firstMonth||a.priorPeriod>=firstMonth){
+    throw new Error('Choose a prior period before the first reporting month'+(firstMonth?' ('+priorPeriodLabel(firstMonth)+')':'')+'.');
+   }
+   const propertyName=owner.propertyNames.find(name=>typeof a.propertyName==='string'&&ownerKey(name)===ownerKey(a.propertyName));
+   if(!propertyName)throw new Error('Choose a property assigned to this owner for each prior period payment.');
+   const key=JSON.stringify(['prior',a.priorPeriod,ownerKey(propertyName)]);
+   if(names.has(key))throw new Error('Combine prior period payments for the same property and month into one amount.');
+   names.add(key);
+   return {propertyName,priorPeriod:a.priorPeriod,amountCents:a.amountCents};
+  }
+  if(seen.has(a.propertyId))throw new Error('Use positive allocations with each property only once.');
   const allocationMonth=snapshot.months.find(m=>m.id===(a.monthId??c.monthId));
   if(!allocationMonth)throw new Error('Allocation month not found.');
   seen.add(a.propertyId);const p=allocationMonth.properties.find(p=>p.id===a.propertyId);
@@ -108,6 +146,7 @@ export function applyOwnerChange(snapshot:Snapshot,c:OwnerChange,batch:Change[]=
  const existingIndex=c.transferId===undefined?-1:(snapshot.ownerTransfers??[]).findIndex(t=>t.id===c.transferId);
  if(existingIndex>=0&&snapshot.ownerTransfers![existingIndex]===transfer)return;
  for(const a of c.allocations){
+  if(a.priorPeriod!==undefined)continue;
   const month=snapshot.months.find(m=>m.id===(a.monthId??c.monthId))!;
   const property=month.properties.find(p=>p.id===a.propertyId)!;
   property.payments.push({

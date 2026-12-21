@@ -10,6 +10,16 @@ Follow the [n8n setup and cutover guide](n8n/README.md). Import [Castle Monthly 
 
 After bank statement review and confirmation, each matched or selected owner payment shows the original **deposit total** in Payout Bundle Amount (G on new monthly tabs). The property payment (D) and Bank Received Amount (J) hold only that property's allocation. A 1,000.00 transfer split 600.00 and 400.00 shows 1,000.00 on both rows and reduces total AR by 1,000.00. Separate deposits from one owner stay separate. With partial allocations, the unallocated amount remains on the original receipt, and later allocations use the same full deposit indicator. Existing payment rows are unchanged.
 
+### Prior Period Payments
+
+During **Import Bank Statement** review, choose **Edit** on the owner deposit. Check any preselected amounts and enter only the shares due for the reporting months shown. Choose **Add Prior Period Payment** for each earlier property and month. Select the property assigned to the owner, choose the month and year, and enter the confirmed amount. A receipt can consist entirely of prior period payments. Leave any unknown share unallocated.
+
+For a 2,000.00 November receipt, 400.00 for June and 300.00 for July can be recorded as prior period payments when October is the earliest reporting month. Apply 500.00 to October and 800.00 to November in the regular fields. The original receipt shows 2,000.00 received, 2,000.00 allocated and 0.00 unallocated. Only the 500.00 and 800.00 create monthly rows. Those amounts settle the corresponding balances without an overpayment if they equal the amounts due.
+
+**Property Owners → Owner Payment History** shows each prior period and its amount. **Allocate Remaining** lets you apply previously unallocated money on the same receipt. The app never guesses a prior period, reclassifies a payment already posted to AR, or automatically posts a second payment if an earlier month is added later. Reconcile historical receipts before backfilling older tabs.
+
+Deploy the updated **Castle Engine** in the existing n8n workflow and the updated site together. For legacy deployments, update the Apps Script web app instead. The backend advertises `ownerPriorPeriodSchema: 1`. Prior period entries use the existing Owner Transfers allocations column. No new spreadsheet columns are needed. After saving the first such entry, use a compatible backend to read the workbook.
+
 ### Pay To Landlord
 
 For each regular monthly property, the app adds up Airbnb payments received by Castle. If they exceed the expected fee, Castle records the excess as **Returned To Landlord**. The return cannot exceed the property's overall excess after reversals. For example, Castle receives 70.12 against a 66.03 fee, keeps 66.03 and records 4.09 as returned. The property is **Paid** with zero outstanding and zero overpaid. This records a return without initiating or verifying a bank transfer.

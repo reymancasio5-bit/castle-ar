@@ -1865,6 +1865,91 @@ test('partial owner receipt retains unallocated funds, resumes across months, an
  assert.deepEqual(topUps.map((p:any)=>[p.amountCents,p.bankCents,p.bundleCents]),[[10000,10000,108856],[1000,1000,108856]]);
 });
 
+function priorPeriodFixture(){
+ const app=receiptHarness();
+ app.state.data[3][1]='Lake House';
+ const owner={id:'prior-owner',name:'Owner',bankName:'OWNER',email:'',notes:'',active:true,propertyNames:['Lake House','Former Listing']};
+ const transfer={kind:'importOwnerTransfer',ownerId:owner.id,monthId:'0',account:'8713',accountIdentity:'10008713',currency:'USD',date:'2026-11-09',reference:'PRIOR123',source:'statement.xlsx',bankName:owner.bankName,amountCents:100000};
+ const june={priorPeriod:'2026-06',propertyName:'Lake House',amountCents:40000};
+ return {app,owner,transfer,june};
+}
+
+test('prior period shares use the owner ledger only and stay readable after a backfill',()=>{
+ const {app,owner,transfer,june}=priorPeriodFixture(),before=app.read().snapshot;
+ assert.equal(before.ownerPriorPeriodSchema,1);
+ const july={...june,priorPeriod:'2026-07',amountCents:50000};
+ const other={...june,propertyName:'Former Listing',amountCents:10000};
+ const payment={...transfer,allocations:[{...june,propertyName:' lake  HOUSE '},july,other]};
+ const result=app.post({requestId:'prior-only-save',revision:before.revision,changes:[{kind:'saveOwner',owner},payment]});
+ assert.equal(result.ok,true,result.error?.message);
+ assert.deepEqual(result.snapshot.months,before.months);
+ const receipt=result.snapshot.ownerTransfers[0];
+ assert.deepEqual(receipt.allocations,[june,july,other]);
+ assert.equal(receipt.date,transfer.date);
+ assert.equal(receipt.note,'Received USD 1,000.00; allocated USD 1,000.00; unallocated USD 0.00. Allocations: [Prior Period Payment - June 2026] Lake House: USD 400.00; [Prior Period Payment - July 2026] Lake House: USD 500.00; [Prior Period Payment - June 2026] Former Listing: USD 100.00.');
+ assert.equal(receipt.note,ownerReceiptNote(receipt,result.snapshot.months));
+ const ledger=[...app.tables.values()].find(t=>t.name==='Owner Transfers')!;
+ assert.deepEqual(JSON.parse(ledger.data[1][10]),receipt.allocations);
+ app.tables.set(77,{name:'June 2026',data:structuredClone(app.state.data),maxRows:100,maxColumns:11});
+ const read=app.read();assert.equal(read.ok,true,read.error?.message);
+ assert.deepEqual(read.snapshot.ownerTransfers,[receipt]);
+ const rejected=app.post({requestId:'prior-after-backfill',revision:read.snapshot.revision,changes:[{...payment,reference:'BACKFILL'}]});
+ assert.equal(rejected.ok,false);assert.match(rejected.error.message,/earliest reporting month/i);
+ assert.equal(app.batches.length,1);
+});
+
+test('mixed owner receipts debit one shared balance and replay by property and prior month',()=>{
+ const {app,owner,transfer,june}=priorPeriodFixture(),before=app.read().snapshot;
+ const payment={...transfer,allocations:[{propertyId:'0:4',monthId:'0',amountCents:44204},june]};
+ const first=app.post({requestId:'prior-mixed-save',revision:before.revision,changes:[{kind:'saveOwner',owner},payment]});
+ assert.equal(first.ok,true,first.error?.message);
+ const receipt=first.snapshot.ownerTransfers[0],nov=first.snapshot.months[0],paid=nov.properties[0].payments.at(-1);
+ assert.deepEqual(first.snapshot.months[1],before.months[1]);
+ assert.equal(nov.properties[0].payments.length,before.months[0].properties[0].payments.length+1);
+ assert.deepEqual([paid.amountCents,paid.bankCents,paid.bundleCents,paid.bankDate],[44204,44204,100000,transfer.date]);
+ assert.match(receipt.note,/allocated USD 842\.04; unallocated USD 157\.96/);
+ const july={...june,priorPeriod:'2026-07',amountCents:15796};
+ const resume={...transfer,transferId:receipt.id,priorAllocatedCents:84204,allocations:[july]};
+ const save=(requestId:string,change:any)=>app.post({requestId,revision:app.read().snapshot.revision,changes:[change]});
+ const over=save('prior-over-budget',{...resume,allocations:[{...july,amountCents:15797}]});
+ assert.equal(over.ok,false);assert.match(over.error.message,/remaining/i);
+ assert.equal(save('prior-duplicate-transfer',payment).ok,false);
+ const second=save('prior-finish',resume);
+ assert.equal(second.ok,true,second.error?.message);
+ assert.deepEqual(second.snapshot.months,first.snapshot.months);
+ assert.deepEqual(second.snapshot.ownerTransfers[0].allocations,[...receipt.allocations,july]);
+ assert.match(second.snapshot.ownerTransfers[0].note,/unallocated USD 0\.00/);
+ assert.equal(second.snapshot.ownerTransfers[0].note,ownerReceiptNote(second.snapshot.ownerTransfers[0],second.snapshot.months));
+ const replay=save('prior-replay',resume);
+ assert.equal(replay.ok,true,replay.error?.message);
+ for(const [i,alternate] of [{...july,priorPeriod:'2026-06'},{...july,propertyName:'Former Listing'},{propertyId:'0:4',amountCents:july.amountCents}].entries()){
+  const conflict=save('prior-stale-'+i,{...resume,allocations:[alternate]});
+  assert.equal(conflict.ok,false);assert.equal(conflict.error.code,'CONFLICT');
+ }
+ assert.equal(app.batches.length,2);
+ assert.deepEqual(app.read().snapshot.ownerTransfers,second.snapshot.ownerTransfers);
+});
+
+test('prior period allocations reject invalid or duplicate targets atomically and respect all logical months',()=>{
+ const {app,owner,transfer,june}=priorPeriodFixture();
+ app.tables.set(77,{name:'August 2026 - Bundle Matching',data:[],maxRows:100,maxColumns:11});
+ const before=app.read().snapshot;
+ const invalid=[
+  ...['1899-12','2026-00','2026-13','2026-6','2026-06-01','2026-08','2026-09','2026-10','2026-11','2027-01','',null,202606].map(priorPeriod=>[{...june,priorPeriod}]),
+  [{...june,propertyName:'Other'}],[{...june,propertyName:''}],[{...june,propertyId:'0:4'}],[{...june,monthId:'0'}],
+  [june,{...june,propertyName:' lake   HOUSE '}],[{...june,amountCents:0}],[{...june,amountCents:-1}],[{...june,amountCents:1.5}],
+  [{propertyId:'0:4',amountCents:60001},june]
+ ];
+ invalid.forEach((allocations,i)=>{
+  const result=app.post({requestId:'prior-invalid-'+i,revision:before.revision,changes:[{kind:'saveOwner',owner},{...transfer,allocations}]});
+  assert.equal(result.ok,false,JSON.stringify(allocations));assert.equal(result.error.code,'VALIDATION');
+ });
+ assert.equal(app.batches.length,0);assert.equal(app.read().snapshot.revision,before.revision);
+ const valid=app.post({requestId:'prior-boundary',revision:before.revision,changes:[{kind:'saveOwner',owner},{...transfer,allocations:[{...june,priorPeriod:'1900-01'},{...june,priorPeriod:'2026-07'}]}]});
+ assert.equal(valid.ok,true,valid.error?.message);
+ assert.match(valid.snapshot.ownerTransfers[0].note,/January 1900/);
+});
+
 test('partial owner receipt rejects stale, contradictory, duplicate and excessive allocations atomically',()=>{
  const app=receiptHarness(),before=app.read().snapshot;
  const owner={id:'partial-guard',name:'Owner',bankName:'OWNER',email:'',notes:'',active:true,propertyNames:before.months[0].properties.map((p:any)=>p.name)};

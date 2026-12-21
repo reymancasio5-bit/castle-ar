@@ -379,7 +379,7 @@ function castleRead() {
   months.sort(function (a, b) { return b.month.localeCompare(a.month) || a.id.localeCompare(b.id); });
   return {
     listingData: listingData, managerData: managerData, ownerData: ownerData, receiptData: receiptData,
-    snapshot: { payToLandlordSchema:1, listingSchema:1, listings:listingData.records, bankAccountSuffixSchema:1, bankReceiptSchema:1, bankReceipts:receiptData.records, airbnbRecipientSchema: 1, ownerBankNamesSchema: 1, ownerAllocationSchema: 1, ownerReceiptSchema:1, ownerSchema: 1, owners: ownerData.owners.records, ownerTransfers: ownerData.transfers.records, bundleMatchingSchema: 1, recordEditingSchema: 1, bankStatementSchema: 2, managerHierarchy: 1, bankDetailsSchema: 1, managerDeletion: 1, managerProfiles: 1, managerSchema: 1, managers: managerData.managers.records, tasks: managerData.tasks.records, managerUpdates: managerData.updates.records, revision: castleHash(JSON.stringify({ timezone: timezone, sheets: source })), months: months, updatedAt: new Date().toISOString(), spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/' + CASTLE_SPREADSHEET_ID + '/edit' },
+    snapshot: { payToLandlordSchema:1, listingSchema:1, listings:listingData.records, bankAccountSuffixSchema:1, bankReceiptSchema:1, bankReceipts:receiptData.records, airbnbRecipientSchema: 1, ownerBankNamesSchema: 1, ownerAllocationSchema: 1, ownerReceiptSchema:1, ownerPriorPeriodSchema:1, ownerSchema: 1, owners: ownerData.owners.records, ownerTransfers: ownerData.transfers.records, bundleMatchingSchema: 1, recordEditingSchema: 1, bankStatementSchema: 2, managerHierarchy: 1, bankDetailsSchema: 1, managerDeletion: 1, managerProfiles: 1, managerSchema: 1, managers: managerData.managers.records, tasks: managerData.tasks.records, managerUpdates: managerData.updates.records, revision: castleHash(JSON.stringify({ timezone: timezone, sheets: source })), months: months, updatedAt: new Date().toISOString(), spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/' + CASTLE_SPREADSHEET_ID + '/edit' },
     months: monthIndex, properties: propertyIndex, payments: paymentIndex, status: status,
     sheetIds: book.getSheets().map(function (sheet) { return sheet.getSheetId(); })
   };
@@ -1379,10 +1379,17 @@ function castleOwnerTransferValidate(t,stored){
  if(!Array.isArray(t.allocations)||!t.allocations.length||t.allocations.length>500)castleThrow('VALIDATION','Provide positive property allocations.');
  var sum=0,seen=Object.create(null);t.allocations.forEach(function(a){
   if(!a||typeof a!=='object'||Array.isArray(a))castleThrow('VALIDATION','Invalid allocation.');
-  castleKeys(a,stored?['propertyName','monthId','amountCents']:['propertyId','monthId','amountCents']);
-  if(a.monthId!==undefined)castleOwnerText(a.monthId,'Allocation month ID',100,true);
-  // Historical operations may top up the same property; one operation cannot repeat it.
-  if(stored)castleName(a.propertyName,'Property name');else castleUnique(seen,castleOwnerText(a.propertyId,'Property ID',100,true));
+  // Saved top-ups may repeat a target. A single operation cannot repeat it.
+  if(a.priorPeriod!==undefined){
+   castleKeys(a,['priorPeriod','propertyName','amountCents']);
+   if(typeof a.priorPeriod!=='string'||!castleDateValid(a.priorPeriod+'-01'))castleThrow('VALIDATION','Enter a valid prior month in YYYY-MM format from January 1900 onward.');
+   castleName(a.propertyName,'Property name');
+   if(!stored)castleUnique(seen,JSON.stringify([a.priorPeriod,castleManagerName(a.propertyName)]));
+  }else{
+   castleKeys(a,stored?['propertyName','monthId','amountCents']:['propertyId','monthId','amountCents']);
+   if(a.monthId!==undefined)castleOwnerText(a.monthId,'Allocation month ID',100,true);
+   if(stored)castleName(a.propertyName,'Property name');else castleUnique(seen,castleOwnerText(a.propertyId,'Property ID',100,true));
+  }
   castleCents(a.amountCents,false,true);if(a.amountCents<=0)castleThrow('VALIDATION','Allocations must be positive.');sum+=a.amountCents;
  });
  if(!Number.isSafeInteger(sum)||sum>t.amountCents)castleThrow('VALIDATION','Allocations cannot exceed the transfer amount.');
@@ -1397,9 +1404,17 @@ function castleOwnerTransferKey(t){return JSON.stringify([t.accountIdentity||t.a
 function castleOwnerAllocated(t){return t.allocations.reduce(function(sum,a){return sum+a.amountCents;},0);}
 function castleOwnerReceiptNote(t,months){
  function money(cents){return (cents/100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,',');}
+ function label(a){
+  if(a.priorPeriod){
+   var names=['January','February','March','April','May','June','July','August','September','October','November','December'];
+   return 'Prior Period Payment - '+names[Number(a.priorPeriod.slice(5))-1]+' '+a.priorPeriod.slice(0,4);
+  }
+  var id=a.monthId||t.monthId,month=(months||[]).find(function(m){return m.id===id;});
+  return month?month.label:id;
+ }
  var currency=t.currency?t.currency+' ':'',allocated=castleOwnerAllocated(t);
  var note='Received '+currency+money(t.amountCents)+'; allocated '+currency+money(allocated)+'; unallocated '+currency+money(t.amountCents-allocated)+'.';
- if(t.allocations.length)note+=' Allocations: '+t.allocations.slice(0,10).map(function(a){var id=a.monthId||t.monthId,month=(months||[]).find(function(m){return m.id===id;});return '['+(month?month.label:id)+'] '+a.propertyName+': '+currency+money(a.amountCents);}).join('; ')+'.';
+ if(t.allocations.length)note+=' Allocations: '+t.allocations.slice(0,10).map(function(a){return '['+label(a)+'] '+a.propertyName+': '+currency+money(a.amountCents);}).join('; ')+'.';
  if(t.allocations.length>10)note+=' '+(t.allocations.length-10)+(t.allocations.length===11?' more allocation.':' more allocations.');
  return note;
 }
@@ -1407,7 +1422,7 @@ function castleOwnerOperationApplied(t,base,allocations){
  var sum=0,start=0;while(start<t.allocations.length&&sum<base)sum+=t.allocations[start++].amountCents;
  if(sum!==base)return false;
  var segment=t.allocations.slice(start,start+allocations.length);
- function keys(items){return items.map(function(a){return JSON.stringify([a.monthId||t.monthId,castleManagerName(a.propertyName),a.amountCents]);}).sort();}
+ function keys(items){return items.map(function(a){return JSON.stringify([a.priorPeriod||null,a.monthId||t.monthId,castleManagerName(a.propertyName),a.amountCents]);}).sort();}
  return segment.length===allocations.length&&JSON.stringify(keys(segment))===JSON.stringify(keys(allocations));
 }
 function castleReadOwners(book,source){
@@ -1435,6 +1450,8 @@ function castleReadOwners(book,source){
 }
 function castlePrepareOwners(changes,current){
  var tables=JSON.parse(JSON.stringify(current.ownerData)),remaining=[],payments=[],seen=Object.create(null),changed=false,accountDirectory=castleKnownFullAccounts(current,changes);
+ // Check the cutoff only on new allocations. Loading older tabs must not invalidate past receipts.
+ var firstMonth=current.snapshot.months.reduce(function(first,m){return !first||m.month<first?m.month:first;},null);
  // Profile changes are validated first so an import may use a profile saved in this batch.
  changes.forEach(function(c){if(!c||c.kind!=='saveOwner')return;castleKeys(c,['kind','owner']);var owner=JSON.parse(JSON.stringify(c.owner));castleOwnerValidate(owner);castleUnique(seen,owner.id);var index=tables.owners.records.findIndex(function(o){return o.id===owner.id;});if(index<0)tables.owners.records.push(owner);else tables.owners.records[index]=owner;changed=true;});
  var banks=Object.create(null);tables.owners.records.forEach(function(o){castleOwnerBankNames(o.bankName).forEach(function(name){var key=castleManagerName(name);if(banks[key])castleThrow('VALIDATION','This bank statement name already belongs to another owner, including inactive owners.');banks[key]=true;});});
@@ -1452,7 +1469,15 @@ function castlePrepareOwners(changes,current){
   var owner=tables.owners.records.filter(function(o){return o.id===c.ownerId;})[0];if(!owner||!castleOwnerBankNames(owner.bankName).some(function(name){return castleManagerName(name)===castleManagerName(c.bankName);}))castleThrow('VALIDATION','Choose the owner matching the bank statement name.');
   var month=current.months[c.monthId];if(!month||month.bundleOnly)castleThrow('VALIDATION','Choose an AR month for owner payments.');
   var allocationNames=Object.create(null),newPayments=[];
-  var allocations=c.allocations.map(function(a){var allocationMonth=a.monthId===undefined?c.monthId:a.monthId;var target=current.properties[a.propertyId];if(!current.months[allocationMonth]||!target||String(target.sheetId)!==allocationMonth||target.property.bundleOnly||!owner.propertyNames.some(function(name){return castleManagerName(name)===castleManagerName(target.property.name);}))castleThrow('VALIDATION','Allocate only to mapped AR properties in the selected month.');
+  var allocations=c.allocations.map(function(a){
+   if(a.priorPeriod!==undefined){
+    if(!firstMonth||a.priorPeriod>=firstMonth)castleThrow('VALIDATION','Prior period payments must cover a month before the earliest reporting month.');
+    var mappedName=owner.propertyNames.find(function(name){return castleManagerName(name)===castleManagerName(a.propertyName);});
+    if(!mappedName)castleThrow('VALIDATION','Choose a property mapped to this owner for the prior period payment.');
+    // Record this share on the receipt only. It does not pay a loaded AR row.
+    return {priorPeriod:a.priorPeriod,propertyName:mappedName,amountCents:a.amountCents};
+   }
+   var allocationMonth=a.monthId===undefined?c.monthId:a.monthId;var target=current.properties[a.propertyId];if(!current.months[allocationMonth]||!target||String(target.sheetId)!==allocationMonth||target.property.bundleOnly||!owner.propertyNames.some(function(name){return castleManagerName(name)===castleManagerName(target.property.name);}))castleThrow('VALIDATION','Allocate only to mapped AR properties in the selected month.');
    var propertyNameKey=JSON.stringify([allocationMonth,castleManagerName(target.property.name)]);
    if(allocationNames[propertyNameKey])castleThrow('VALIDATION','Ambiguous property names in this allocation: multiple properties have the same normalized name. Rename the properties before allocating to both.');
    allocationNames[propertyNameKey]=true;

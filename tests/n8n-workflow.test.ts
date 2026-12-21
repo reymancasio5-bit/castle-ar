@@ -303,6 +303,29 @@ test('confirmed n8n owner payments repeat the bundle on both properties and reco
     [[22500,12500,12500,'Matched'],[22500,10000,10000,'Matched']]);
   assert.equal(session().start(body,data).reply.snapshot.ownerTransfers.length,1);
 });
+test('n8n retains prior period payments on one owner receipt and posts only current shares to AR',()=>{
+  const data=fixture(),before=session().start({action:'read'},data).reply.snapshot;
+  assert.equal(before.ownerPriorPeriodSchema,1);
+  const owner={id:'o',name:'Ada',bankName:'ADA',email:'',notes:'',active:true,propertyNames:['Elm']};
+  const july={priorPeriod:'2026-07',propertyName:'Elm',amountCents:40000};
+  const transfer={kind:'importOwnerTransfer',ownerId:'o',monthId:'0',account:'0123',accountIdentity:'1000123',
+    currency:'USD',date:'2026-11-04',reference:'HIST2026',source:'bank.csv',bankName:'ADA',amountCents:55000,
+    allocations:[july,{propertyId:'0:4',monthId:'0',amountCents:15000}]};
+  const body={requestId:'prior-n8n-save',revision:before.revision,changes:[{kind:'saveOwner',owner},transfer]};
+  const invalid={...transfer,allocations:[{...july,priorPeriod:'2026-10'}]};
+  const rejected=session().start({...body,requestId:'prior-n8n-invalid',changes:[body.changes[0],invalid]},data);
+  assert.equal(rejected.reply.error.code,'VALIDATION');
+  const server=session(),plan=server.start(body,data);
+  assert.equal(plan.route,'write',plan.reply?.error?.message);
+  apply(data,plan);
+  const after=server.commit({spreadsheetId:data.spreadsheetId,replies:[]},data).reply.snapshot;
+  const elm=after.months[0].properties[0],receipt=after.ownerTransfers[0];
+  assert.equal(balance(elm),0);
+  assert.deepEqual(elm.payments.map((p:any)=>[p.amountCents,p.bundleCents,p.bankCents]),[[15000,55000,15000]]);
+  assert.deepEqual(receipt.allocations,[july,{propertyName:'Elm',monthId:'0',amountCents:15000}]);
+  assert.match(receipt.note,/allocated USD 550\.00; unallocated USD 0\.00.*\[Prior Period Payment - July 2026\] Elm: USD 400\.00/);
+  assert.deepEqual(session().start(body,data).reply.snapshot.ownerTransfers,[receipt]);
+});
 test('provider errors cannot authorize AI calls or cause another save',()=>{
   const data=fixture(), revision=session().start({action:'read'},data).reply.snapshot.revision;
   const server=session();

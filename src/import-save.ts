@@ -2,8 +2,8 @@ import {buildBulkImportPreview,type BulkImportEntry} from './bulk-import.ts';
 import {normalizePropertyName} from './import.ts';
 import {isAirbnbSheet} from './property-import.ts';
 import {netBalance,parseMoney} from './domain.ts';
-import type {Change,Month,Payment,Property,Snapshot} from './types.ts';
-import {ownerBankNames,ownerKey,ownerTransferAllocated,ownerTransferOperationApplied} from './owners.ts';
+import type {Change,Month,OwnerAllocation,Payment,Property,Snapshot,StoredOwnerAllocation} from './types.ts';
+import {firstReportingMonth,ownerBankNames,ownerKey,ownerTransferAllocated,ownerTransferOperationApplied} from './owners.ts';
 import {compatibleAccountIdentity,payoutAccount,sameBankReference,snapshotAccountDirectory,validSourceAccount} from './bank-account.ts';
 import {runProgress,type ReportProgress} from './operation-progress.ts';
 
@@ -106,8 +106,24 @@ export function prepareFreshBankImport(original:Snapshot,changes:Change[],latest
       const index=target.before.payments.findIndex(p=>p.id===change.paymentId);
       results.push({...change,paymentId:target.after.payments[index].id});
     }else if(change.kind==='importOwnerTransfer'){
-      const targets=change.allocations.map(a=>({allocation:a,target:findFreshProperty(original,latest,a.propertyId)}));
-      if(targets.some(t=>!t.target||t.allocation.monthId!==undefined&&t.allocation.monthId!==t.target.monthId))return fail();
+      const expected:StoredOwnerAllocation[]=[],allocations:OwnerAllocation[]=[];
+      let needsReview=false;
+      const firstMonth=firstReportingMonth(latest.months);
+      for(const allocation of change.allocations){
+        if(allocation.priorPeriod!==undefined){
+          if(original.ownerPriorPeriodSchema!==1||latest.ownerPriorPeriodSchema!==1)throw new Error('Update the backend before saving prior period payments.');
+          // A new reporting tab can make the draft obsolete even if it is still empty.
+          if(!firstMonth||allocation.priorPeriod>=firstMonth||!latest.months.some(m=>m.id===change.monthId))needsReview=true;
+          expected.push(allocation);
+          allocations.push(allocation);
+          continue;
+        }
+        const target=findFreshProperty(original,latest,allocation.propertyId);
+        if(!target||allocation.monthId!==undefined&&allocation.monthId!==target.monthId)return fail();
+        if(financialSignature(target.before)!==financialSignature(target.after))needsReview=true;
+        expected.push({propertyName:target.before.name,monthId:target.monthId,amountCents:allocation.amountCents});
+        allocations.push({...allocation,propertyId:target.after.id});
+      }
       if(!validSourceAccount(change.account,change.accountIdentity)||!change.currency||latest.bankReceipts.some(r=>sameBankReference(r,change)))return fail();
       const applyNow=change.allocations.reduce((sum,a)=>sum+a.amountCents,0);
       if((change.transferId||applyNow<change.amountCents)&&(latest.ownerReceiptSchema!==1||original.ownerReceiptSchema!==1))throw new Error('Deploy the updated Apps Script backend before saving partial owner allocations.');
@@ -121,7 +137,6 @@ export function prepareFreshBankImport(original:Snapshot,changes:Change[],latest
         if(!before||!sameBankReference(before,change)||ownerTransferAllocated(before)!==base||duplicate?.id!==change.transferId)return fail();
       }
       if(duplicate){
-        const expected=targets.map(({allocation,target})=>({propertyName:target!.before.name,monthId:target!.monthId,amountCents:allocation.amountCents}));
         if(!compatibleAccountIdentity(duplicate.accountIdentity,change.accountIdentity)||duplicate.currency!==change.currency||duplicate.ownerId!==change.ownerId||ownerKey(duplicate.bankName)!==ownerKey(change.bankName)||duplicate.date!==change.date||duplicate.amountCents!==change.amountCents)return fail();
         if(ownerTransferOperationApplied(duplicate,base,expected))continue;
         if(!change.transferId||ownerTransferAllocated(duplicate)!==base)return fail();
@@ -131,8 +146,8 @@ export function prepareFreshBankImport(original:Snapshot,changes:Change[],latest
         if(ownerAllocationContext(original,change.ownerId)!==ownerAllocationContext(latest,change.ownerId))return fail();
         reviewedOwners.add(change.ownerId);
       }
-      if(targets.some(({target})=>financialSignature(target!.before)!==financialSignature(target!.after)))return fail();
-      results.push({...change,allocations:targets.map(({allocation,target})=>({...allocation,propertyId:target!.after.id}))});
+      if(needsReview)return fail();
+      results.push({...change,allocations});
     }else throw new Error('Unsupported bank import change.');
   }
   return results;

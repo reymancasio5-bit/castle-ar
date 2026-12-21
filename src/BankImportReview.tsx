@@ -17,14 +17,14 @@ export function BankReviewPager({page,total,onPage,label}:{page:number;total:num
   </div>
  </nav>;
 }
-export function BankSourceSummary({deposits,excluded,ready,needsDetails}:{deposits:BankDeposit[];excluded:BankImportExclusion[];ready:number;needsDetails:number}){
+export function BankSourceSummary({deposits,excluded,ready,needsDetails,hasPriorPeriods}:{deposits:BankDeposit[];excluded:BankImportExclusion[];ready:number;needsDetails:number;hasPriorPeriods?:boolean}){
  const totals=new Map<string,{parsed:number;excluded:number;unknown:number}>();
  for(const [items,key] of [[deposits,'parsed'],[excluded,'excluded']] as const)for(const item of items){const currency=item.currency??'Currency Unconfirmed',value=totals.get(currency)??{parsed:0,excluded:0,unknown:0};if(item.amountCents===null)value.unknown++;else value[key]+=item.amountCents;totals.set(currency,value);}
  return <section className="bank-source-summary" aria-labelledby="bank-summary-title">
   <h3 id="bank-summary-title">Import Summary</h3>
   <div className="import-counts">
    <div><strong>{deposits.length}</strong><span>Deposits Found</span></div>
-   <div data-tone={ready?'ready':undefined}><strong>{ready}</strong><span>Payment Rows Ready</span></div>
+   <div data-tone={ready?'ready':undefined}><strong>{ready}</strong><span>{hasPriorPeriods?'Allocations Ready':'Payment Rows Ready'}</span></div>
    <div data-tone={needsDetails?'review':undefined}><strong>{needsDetails}</strong><span>To Review</span></div>
    <div><strong>{excluded.length}</strong><span>Excluded Rows</span></div>
   </div>

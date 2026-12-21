@@ -14,7 +14,7 @@ function setPayToLandlord(property:Property,cents:number) {
 
 export function createPreviewApi(ownerDemo=false) {
  let state:Snapshot=bootstrapManagers(sampleSnapshot);state.bundleMatchingSchema=1;state.bankStatementSchema=2;state.bankReceiptSchema=1;state.bankAccountSuffixSchema=1;state.bankReceipts=[];state.recordEditingSchema=1;
- state.payToLandlordSchema=1;state.listingSchema=1;state.listings=[];state.airbnbRecipientSchema=1;state.ownerAllocationSchema=1;state.ownerReceiptSchema=1;state.ownerSchema=1;state.ownerBankNamesSchema=1;state.owners=[];state.ownerTransfers=[];
+ state.payToLandlordSchema=1;state.listingSchema=1;state.listings=[];state.airbnbRecipientSchema=1;state.ownerAllocationSchema=1;state.ownerReceiptSchema=1;state.ownerPriorPeriodSchema=1;state.ownerSchema=1;state.ownerBankNamesSchema=1;state.owners=[];state.ownerTransfers=[];
  if(ownerDemo){
   const propertyName='Mtl 404 Le Bijou';
   state.owners=[{id:'demo-owner',name:'Bijou Demo Owner',bankName:'BIJOU DEMO OWNER',email:'',notes:'Fictional owner for testing statement allocation.',active:true,propertyNames:[propertyName]}];
