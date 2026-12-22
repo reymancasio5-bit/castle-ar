@@ -10,6 +10,7 @@ var CASTLE_MAX_CENTS = 999999999999;
 // legacy landlord amounts or the last follow-up attachment on shifted tabs.
 var CASTLE_MONTHLY_READ_WIDTH = 18;
 var CASTLE_LANDLORD_HEADER = 'Pay To Landlord';
+var CASTLE_PAYABLE_LABEL = 'Owner Payable';
 var CASTLE_REQUEST_PREFIX = 'castle_request_';
 var CASTLE_LISTING_TABLES = {listings:{title:'Listings',fields:['id','name','managerId']}};
 function castleListingCatalog(snapshot){
@@ -261,7 +262,10 @@ function castleRead() {
         meta.landlordBlocked=castleLandlordBlocked(values,formulas,index,columns.landlord);
         continue;
       }
-      if (!total || castleText(total[2]) !== (bundleOnly ? 'bundle matching only' : 'total payment') || !String(total[1] || '').trim()) castleThrow('SOURCE_DATA', label + ': expected a named Total Payment row after header row ' + (index + 1) + '.');
+      var expectedLabel = bundleOnly ? 'Bundle Matching Only' : CASTLE_PAYABLE_LABEL;
+      var rowLabel = castleText(total && total[2]);
+      var legacyTotal = !bundleOnly && rowLabel === 'total payment';
+      if (!total || (!legacyTotal && rowLabel !== castleText(expectedLabel)) || !String(total[1] || '').trim()) castleThrow('SOURCE_DATA', label + ': expected a named ' + expectedLabel + ' row after header row ' + (index + 1) + '.');
       var propertyId = id + ':' + (totalIndex + 1);
       var property = { id: propertyId, name: String(total[1]).trim(), manager: String(total[0] || '').trim(), totalCents: bundleOnly ? 0 : castleSourceCents(total[3], false, label + '!D' + (totalIndex + 1)), payments: [] };
       if(bundleOnly)property.bundleOnly=true;
@@ -314,12 +318,14 @@ function castleRead() {
       var landlordCol = columns.landlord - 1, block = propertyIndex[propertyId];
       if (!bundleOnly && castleText(values[totalIndex-1][landlordCol]) === castleText(CASTLE_LANDLORD_HEADER)) {
         if (property.payments.length && !formulas[totalIndex-1][landlordCol] &&
-            formulas[totalIndex][landlordCol] === castleAirbnbReturnFormula(block.row, block.arRow)) {
+            castleIsAirbnbReturnFormula(formulas[totalIndex][landlordCol], block.row, block.arRow, columns.landlord)) {
           block.automaticReturn = true;
           block.landlordBlocked = false;
         } else {
           var outgoing = castleSourceCents(total[landlordCol], true, label + '!' + castleColumnLetter(columns.landlord) + block.row);
-          if (outgoing < 0) castleThrow('SOURCE_DATA', label + ': Pay To Landlord cannot be negative.');
+          // E records an outflow. Older positive entries represent the same amount in the app.
+          if (columns.landlord === 5 && outgoing !== null) outgoing = Math.abs(outgoing);
+          if (outgoing < 0) castleThrow('SOURCE_DATA', label + ': Pay To Landlord in column R cannot be negative.');
           if (outgoing) property.payToLandlordCents = outgoing;
         }
       }
@@ -647,7 +653,7 @@ function castleAirbnbReturnCents(property) {
   return Math.max(0, Math.min(airbnb, received) - Math.max(0, property.totalCents));
 }
 
-function castleAirbnbReturnFormula(totalRow, arRow) {
+function castleAirbnbReturnFormula(totalRow, arRow, landlordColumn) {
   var first = totalRow + 1, last = arRow - 1;
   // Older tabs can contain extra whitespace in labels and amounts stored as text.
   var labels = 'TRIM(C' + first + ':C' + last + ')';
@@ -655,7 +661,17 @@ function castleAirbnbReturnFormula(totalRow, arRow) {
   var airbnb = 'SUMPRODUCT((' + labels + '="Airbnb Payment")*' + amounts + ')';
   var received = 'SUMPRODUCT((' + labels + '<>"Airbnb Owner Payout")*' + amounts + ')';
   var fee = 'MAX(0,ROUND(D' + totalRow + '*1,2))';
-  return '=MAX(0,ROUND(MIN(' + airbnb + ',' + received + ')-' + fee + ',2))+N("Castle Airbnb return")';
+  var prefix = landlordColumn === 5 ? '=-' : '=';
+  return prefix + 'MAX(0,ROUND(MIN(' + airbnb + ',' + received + ')-' + fee + ',2))+N("Castle Airbnb return")';
+}
+
+function castleIsAirbnbReturnFormula(formula, totalRow, arRow, landlordColumn) {
+  if (!formula) return false;
+  // Recognize the original positive formula as well as the signed E formula.
+  if (landlordColumn === 5) formula = formula.replace(/^=-/, '=');
+  var expected = castleAirbnbReturnFormula(totalRow, arRow);
+  // Sheets simplifies single-cell ranges such as C701:C701 to C701.
+  return formula === expected || (arRow === totalRow + 2 && formula === expected.replace(/([CD]\d+):\1\b/g, '$1'));
 }
 
 function castleAirbnbReturnRequests(month, target) {
@@ -666,7 +682,7 @@ function castleAirbnbReturnRequests(month, target) {
   }
   var requests = [];
   if (col !== 5) requests.push(castleCell(month.sheetId, row-1, col, CASTLE_LANDLORD_HEADER));
-  var formula = castleAirbnbReturnFormula(row, row + p.payments.length + 1);
+  var formula = castleAirbnbReturnFormula(row, row + p.payments.length + 1, col);
   requests.push(castleCell(month.sheetId, row, col, formula, 'amountFormula'));
   return requests;
 }
@@ -709,15 +725,16 @@ function castleFinancialRequests(changes, current) {
     castleCents(cents, false, true);
     var col = month.columns.landlord;
     if (blocked) castleThrow('CONFLICT','Column ' + castleColumnLetter(col) + ' already contains other data or a formula for this property.');
+    var amount = cents ? (col === 5 ? -cents : cents) / 100 : null;
     // On new blocks E belongs to the main row write. Writing E separately
     // before that row would immediately clear the outgoing amount.
     if (newTotal && col === 5) {
-      newTotal[col-1] = cents ? cents/100 : null;
+      newTotal[col-1] = amount;
       return;
     }
     landlordSheets[month.sheetId] = true;
     if (col !== 5) requests.push(castleCell(month.sheetId, row-1, col, CASTLE_LANDLORD_HEADER));
-    requests.push(castleCell(month.sheetId, row, col, cents ? cents/100 : null, 'amount'));
+    requests.push(castleCell(month.sheetId, row, col, amount, 'amount'));
   }
   function queuePayments(key, target, payments, ownerImport) {
     if (!Array.isArray(payments) || !payments.length) castleThrow('VALIDATION', 'Provide at least one payment.');
@@ -844,7 +861,7 @@ function castleFinancialRequests(changes, current) {
       var firstRow = appendRows[change.monthId] || target.emptyHeaderRow || target.lastRow + 1;
       var totalRow = firstRow + 1;
       var layout = target.columns;
-      var newTotal = [manager, name, target.bundleOnly ? 'Bundle Matching Only' : 'Total Payment', target.bundleOnly ? '' : change.totalCents / 100];
+      var newTotal = [manager, name, target.bundleOnly ? 'Bundle Matching Only' : CASTLE_PAYABLE_LABEL, target.bundleOnly ? '' : change.totalCents / 100];
       var blocked = firstRow===target.emptyHeaderRow && target.landlordBlocked;
       if (blocked && layout.landlord === 5) castleThrow('CONFLICT','Column E contains a formula in the empty property header.');
       if (change.payToLandlordCents !== undefined) {
@@ -1132,7 +1149,7 @@ function castleMonth(label) {
 function castleSourceCents(value, nullable, location) {
   if (value === '' || value === null || value === undefined) {
     if (nullable) return null;
-    castleThrow('SOURCE_DATA', location + ': total payment is blank. Enter a number, including 0 if appropriate.');
+    castleThrow('SOURCE_DATA', location + ': Owner Payable is blank. Enter a number, including 0 if appropriate.');
   }
   if (typeof value === 'string' && /^-?\d+(?:\.\d{1,2})?$/.test(value.trim())) value = Number(value.trim());
   if (typeof value !== 'number' || !isFinite(value) || Math.abs(value * 100) > CASTLE_MAX_CENTS) castleThrow('SOURCE_DATA', location + ': expected a numeric amount in the sheet currency.');

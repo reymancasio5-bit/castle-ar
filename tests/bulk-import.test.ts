@@ -47,7 +47,7 @@ test('consolidates a new property across files, appends beyond three, and dedupl
  assert.equal(result.rows.at(-1)?.fileIndex, 4);
 });
 test('blocks conflicts and mixed currencies with file context', () => {
- assert.throws(() => buildBulkImportPreview(month, [entry(1), {...entry(2), options: {...options,total:'200'}}]), /2.csv.*total/i);
+ assert.throws(() => buildBulkImportPreview(month, [entry(1), {...entry(2), options: {...options,total:'200'}}]), /2\.csv.*Owner Payable/);
  assert.throws(() => buildBulkImportPreview(month, [entry(1), {...entry(2), options: {...options,manager:'Other'}}]), /2.csv.*manager/i);
  assert.throws(() => buildBulkImportPreview(month, [entry(1), {...entry(2),sheet:sheet(2,'USD')}]), /2.csv.*currency/i);
 });

@@ -27,7 +27,7 @@ export function buildBulkImportPreview(month: Month, entries: BulkImportEntry[],
    const key = normalizePropertyName(options.propertyName);
    const selection = {total:airbnb ? (parseMoney(options.total) ?? 0) : parseMoney(options.total),manager:options.manager.trim()};
    const previous = selections.get(key);
-   if(previous && previous.total !== selection.total) throw new Error('Conflicting manual Total Payment for the same property.');
+   if(previous && previous.total !== selection.total) throw new Error('Owner Payable amounts differ for the same property.');
    if(previous && previous.manager !== selection.manager) throw new Error('Conflicting manager for the same property.');
    selections.set(key,selection);
    if(airbnb) {

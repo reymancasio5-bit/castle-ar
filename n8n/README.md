@@ -21,6 +21,8 @@ To roll back, pause the n8n webhook, deploy the updated [Code.gs](../apps-script
 
 ## What changes in Sheets
 
+Publish the updated **Castle Engine** and any active **Plan Maintenance** node before migrating monthly tabs. The reader accepts both **Owner Payable** and the earlier **Total Payment** label. New properties use **Owner Payable**. In column E, manual landlord amounts and calculated Airbnb returns are negative in Sheets and positive in the app. The reader also accepts older positive entries in E. Legacy column R and Bundle Matching payout dates keep their existing conventions.
+
 **Prior Period Payments** require the current **Castle Engine** and frontend. Replace only the engine code in the active workflow, preserving the webhook, workbook settings, and connected credentials. The backend returns `ownerPriorPeriodSchema: 1`. Each historical allocation stores its service month, assigned property name, and amount in the existing Owner Transfers allocations column. Only amounts assigned to loaded reporting months generate payment rows. The older backend cannot read the new allocation format after the first prior period save.
 
 - New regular monthly tabs use **Pay To Landlord** in E, **Platform Payout Time** in F and **Payout Bundle Amount** in G. Bank Details, Bank Received Time, Bank Received Amount, Verify By System and Verify By Daisy occupy H through L.

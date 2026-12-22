@@ -53,10 +53,12 @@ const withLandlord = [...headers.slice(0, 4), 'Pay To Landlord', ...headers.slic
 
 test('n8n reads column E payouts and displaced dates without shifting the companion tab', () => {
   const regular = grid(0, 'November 2026', [
-    withLandlord, ['Team A', 'Elm', 'Total Payment', 100, 90.78],
+    withLandlord, ['Team A', 'Elm', 'Owner Payable', 100, -90.78],
     ['', '', 'Airbnb Payment', 25, '', serial('2026-11-01'), 72, 'Checking 5864',
       serial('2026-11-02'), 25, true, false],
-    ['', '', 'AR', formula('=D2-D3', 75)]
+    ['', '', 'AR', formula('=D2-D3', 75)],
+    withLandlord, ['Team B', 'Maple', 'Total Payment', 35, 12.5],
+    ['', '', 'Owner Payment', 35], ['', '', 'AR', formula('=D6-D7', 0)]
   ]);
   const companion = grid(1, 'November 2026 - Bundle Matching', [
     headers, ['Team A', 'Pine', 'Bundle Matching Only'],
@@ -68,6 +70,8 @@ test('n8n reads column E payouts and displaced dates without shifting the compan
   const state = read();
   assert.equal(state.properties['0:2'].property.payToLandlordCents, 9078);
   assert.equal(state.properties['0:2'].property.sourceArCents, 7500);
+  assert.equal(state.properties['0:6'].property.payToLandlordCents, 1250);
+  assert.equal(state.payments['0:7'].payment.type, 'Owner');
   assert.equal(state.properties['1:2'].property.payToLandlordCents, undefined);
   assert.deepEqual({...state.payments['0:3'].payment}, {
     id:'0:3', type:'Airbnb', amountCents:2500, payoutDate:'2026-11-01', bundleCents:7200,

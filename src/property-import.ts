@@ -64,7 +64,7 @@ export function buildPropertyImportPreview(month: Month, sheet: ImportSheet, opt
   if (matches.length > 1) throw new Error('More than one database property has this name. Rename it before importing.');
   const existing = matches[0];
   const totalCents = bundleOnly ? 0 : enteredTotal;
-  if (totalCents === null || totalCents < 0) throw new Error('Enter a manual Total Payment of zero or more.');
+  if (totalCents === null || totalCents < 0) throw new Error('Enter zero or more for Owner Payable.');
   const manager = existing?.manager ?? validName(options.manager, 'property manager');
   const property: Property = existing ?? { id: 'new-import-property', name, manager, totalCents, payments: (['Airbnb', 'Airbnb', 'Airbnb', 'Vrbo', 'Owner'] as const).map((type, index) => ({ id: `new-import-payment-${index}`, type, amountCents: null, payoutDate: '', bundleCents: null, bankDate: '', bankCents: null, verifiedByDaisy: false })) };
   let rows: PropertyPreviewRow[];
@@ -75,7 +75,7 @@ export function buildPropertyImportPreview(month: Month, sheet: ImportSheet, opt
       : airbnbPreview(property, sheet, options, columns));
   } else {
     if (columns.paidOut >= 0 || columns.arrival >= 0) throw new Error('Incomplete Airbnb headers. Include Type, Amount, Paid out, Currency and either Arriving by date or Date.');
-    if (options.destination === 'total') throw new Error('Choose a payment destination. Total Payment is entered manually.');
+    if (options.destination === 'total') throw new Error('Choose a payment destination. Enter Owner Payable manually.');
     // Use a synthetic name column so uploaded listing names never select a database property.
     const nameColumn = sheet.rows.reduce((max, row) => Math.max(max, row.length), 0);
     const mappedSheet = { ...sheet, rows: sheet.rows.map(row => { const cells = row.slice(); const sourceName = text(row[options.nameColumn]?.value); cells[nameColumn] = { value: isTotal(sourceName) ? sourceName : property.name }; return cells; }) };

@@ -108,9 +108,10 @@ for(const shifted of [false,true]) test('Pay To Landlord in '+(shifted?'E':'R')+
   assert.equal(plan.batch.requests.filter((r:any)=>r.appendDimension?.dimension==='COLUMNS').length,shifted?0:1);
   apply(grid,plan);
   const col=shifted?4:17;
-  assert.equal(rows[3].values[col].effectiveValue.numberValue,12);
+  assert.equal(rows[3].values[col].effectiveValue.numberValue,shifted?-12:12);
   assert.equal(rows[5].values[col].effectiveValue.stringValue,'Pay To Landlord');
-  assert.equal(rows[6].values[col].effectiveValue.numberValue,234.56);
+  assert.equal(rows[6].values[2].effectiveValue.stringValue,'Owner Payable');
+  assert.equal(rows[6].values[col].effectiveValue.numberValue,shifted?-234.56:234.56);
   assert.equal(rows[5].values[shifted?5:4].effectiveValue.stringValue,'Platform Payout Time');
   const after=read(),[elm,oak]=after.months[0].properties;
   assert.deepEqual(elm,{...existing,payToLandlordCents:1200});
@@ -148,10 +149,11 @@ for(const shifted of [false,true]) test('Airbnb excess is recorded once in '+(sh
   assert.ok(grid.sheets[0].properties.gridProperties.columnCount>col);
   assert.equal(rows[2].values[col].effectiveValue.stringValue,'Pay To Landlord');
   const formula=rows[3].values[col]?.userEnteredValue?.formulaValue;
-  assert.equal(formula,'=MAX(0,ROUND(MIN(SUMPRODUCT((TRIM(C5:C7)="Airbnb Payment")*ROUND(D5:D7*1,2)),SUMPRODUCT((TRIM(C5:C7)<>"Airbnb Owner Payout")*ROUND(D5:D7*1,2)))-MAX(0,ROUND(D4*1,2)),2))+N("Castle Airbnb return")');
+  assert.equal(formula,(shifted?'=-':'=')+'MAX(0,ROUND(MIN(SUMPRODUCT((TRIM(C5:C7)="Airbnb Payment")*ROUND(D5:D7*1,2)),SUMPRODUCT((TRIM(C5:C7)<>"Airbnb Owner Payout")*ROUND(D5:D7*1,2)))-MAX(0,ROUND(D4*1,2)),2))+N("Castle Airbnb return")');
   // The mock Sheets API stores formulas but does not evaluate them.
-  rows[3].values[col].effectiveValue=cell(4.09).effectiveValue;
+  rows[3].values[col].effectiveValue=cell(shifted?-4.09:4.09).effectiveValue;
   const property=read().months[0].properties[0];
+  assert.equal(property.payToLandlordCents,undefined);
   assert.deepEqual(property.payments.map((p:any)=>p.amountCents),[4012,3000,18000]);
   const amounts=propertyAmounts(property);
   assert.equal(amounts.received,7012);
@@ -169,8 +171,37 @@ for(const shifted of [false,true]) test('Airbnb excess is recorded once in '+(sh
   assert.equal(propertyAmounts(read().months[0].properties[0]).payToLandlord,0);
 });
 
+test('single-payment returns stay automatic when Sheets shortens one-cell ranges',()=>{
+  for(const legacy of [false,true]){
+    const grid=fixture(),rows=grid.sheets[0].data[0].rowData;
+    rows[2].values.splice(4,0,cell('Pay To Landlord'));
+    rows[3].values[2]=cell('Owner Payable');
+    const read=()=>session().start({action:'read'},grid).reply.snapshot;
+    const add=session().start({requestId:'single-airbnb-return',revision:read().revision,changes:[
+      {kind:'appendPayments',propertyId:'0:4',payments:[{type:'Airbnb',amountCents:15409}]}
+    ]},grid);
+    assert.equal(add.route,'write',add.reply?.error?.message);
+    apply(grid,add);
+    const payout=rows[3].values[4];
+    const single=payout.userEnteredValue.formulaValue.replaceAll('C5:C5','C5').replaceAll('D5:D5','D5');
+    assert.match(single,/^=-MAX\(.*TRIM\(C5\).*ROUND\(D5\*1,2\)/);
+    payout.userEnteredValue.formulaValue=legacy?single.replace(/^=-MAX/,'=MAX'):single;
+    payout.effectiveValue=cell(legacy?4.09:-4.09).effectiveValue;
+    const snapshot=read(),property=snapshot.months[0].properties[0];
+    assert.equal(property.payToLandlordCents,undefined);
+    assert.equal(propertyAmounts(property).payToLandlord,409);
+    const edit=session().start({requestId:'clear-single-airbnb-return',revision:snapshot.revision,changes:[
+      {kind:'setTotal',propertyId:property.id,amountCents:15409}
+    ]},grid);
+    assert.equal(edit.route,'write',edit.reply?.error?.message);
+    apply(grid,edit);
+    assert.equal(rows[3].values[4].userEnteredValue,undefined);
+    assert.equal(propertyAmounts(read().months[0].properties[0]).payToLandlord,0);
+  }
+});
+
 test('automatic Airbnb returns preserve manual landlord amounts, formulas and unrelated legacy cells',()=>{
-  for(const [col,value] of [[4,cell(2)],[4,cell(9.25)],[4,{...cell(''),userEnteredValue:{formulaValue:'=""'}}],[17,cell('unrelated')]] as const){
+  for(const [col,value] of [[4,cell(-2)],[4,cell(-9.25)],[4,cell(9.25)],[4,{...cell(''),userEnteredValue:{formulaValue:'=""'}}],[17,cell('unrelated')]] as const){
     const grid=fixture(),rows=grid.sheets[0].data[0].rowData;
     if(col===4) rows[2].values.splice(4,0,cell('Pay To Landlord'));
     else grid.sheets[0].properties.gridProperties.columnCount=18;
@@ -187,10 +218,10 @@ test('automatic Airbnb returns preserve manual landlord amounts, formulas and un
 });
 
 test('landlord edits protect column E formulas even if they calculate a blank or a valid dollar amount',()=>{
-  for(const amount of ['',24.95]){
+  for(const amount of ['',24.95,-24.95]){
     const grid=fixture(),rows=grid.sheets[0].data[0].rowData;
     rows[2].values.splice(4,0,cell('Pay To Landlord'));
-    rows[3].values[4]={...cell(amount),userEnteredValue:{formulaValue:amount===''?'=""':'=24.95'}};
+    rows[3].values[4]={...cell(amount),userEnteredValue:{formulaValue:amount===''?'=""':'='+amount}};
     const before=session().start({action:'read'},grid).reply.snapshot;
     const plan=session().start({requestId:'protect-e-formula',revision:before.revision,changes:[
       {kind:'setPayToLandlord',propertyId:before.months[0].properties[0].id,amountCents:12345}

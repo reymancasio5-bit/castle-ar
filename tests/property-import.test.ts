@@ -50,6 +50,12 @@ test('maps Airbnb detail amount and payout header to selected database property,
   assert.ok(changedTotal.changes.some(c => c.kind === 'setTotal' && c.amountCents === 40000));
 });
 
+test('import errors identify the manual amount as Owner Payable', () => {
+  assert.throws(() => importer.buildPropertyImportPreview(month, data, {...options, total:'-1'}), /Owner Payable/);
+  const manual = sheet([['Property','Amount'],['Jarvis',100]]);
+  assert.throws(() => importer.buildPropertyImportPreview(month, manual, {...options, destination:'total'}), /Owner Payable/);
+});
+
 test('creates a new property with manual total and initial payment in one mutation', () => {
   const result = importer.buildPropertyImportPreview(month, data, { ...options, propertyName: 'New house', manager: 'Team C' });
   assert.deepEqual(result.changes, [{ kind: 'addProperty', monthId: 'm', name: 'New house', manager: 'Team C', totalCents: 37048, initialPayments: [{ index: 0, amountCents: 11686, payoutDate: '2026-10-09', bundleCents: 38140 }] }]);
