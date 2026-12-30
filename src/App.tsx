@@ -1,5 +1,5 @@
 import Listings from './ListingsPage';
-import {listingSuggestions} from './listings.ts';
+import {listingOwners,listingSuggestions} from './listings.ts';
 import BundleMatching from './BundleMatching';
 import {RetainedWorkspace,useBackgroundForm} from './BackgroundWork';
 import FormWindowControls from './FormWindowControls';
@@ -8,12 +8,14 @@ import {openBackgroundPanel} from './background-panels';
 import {createSaveQueue} from './save-queue';
 import {runProgress} from './operation-progress';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { MessageSquareText, UserRound, Users, ArrowDownLeft, ArrowDownToLine, ArrowRight, ArrowUpRight, Building2, CalendarDays, Check, CheckCheck, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck, Clock3, ExternalLink, FileSpreadsheet, LayoutDashboard, Loader2, Menu, Plus, RefreshCw, Search, ShieldCheck, Trash2, Upload, Wallet, WalletCards, X } from 'lucide-react';
+import { MessageSquareText, UserRound, Users, ArrowDownLeft, ArrowDownToLine, ArrowRight, Building2, CalendarDays, Check, CheckCircle2, ChevronDown, ChevronRight, ClipboardCheck, Clock3, ExternalLink, FileSpreadsheet, Landmark, LayoutDashboard, Loader2, Menu, Plus, RefreshCw, Search, ShieldCheck, Trash2, Wallet, WalletCards, X } from 'lucide-react';
 import type { AccountManager, Change, Month, OwnerTransfer, Payment, Property, Snapshot } from './types';
-import { balance, collected, money, overpaid, parseMoney, portfolioTotals, propertyAmounts, propertyStatus, systemStatus } from './domain';
+import { balance, money, overpaid, parseMoney, portfolioTotals, propertyAmounts, propertyStatus } from './domain';
 import { paymentDraftToFields, type PaymentDraft } from './editor';
 import BankReport from './BankReport';
-import {propertyBanks} from './bank-details.ts';
+import {hasRecord, matchesPayment, matchesProperty, paymentLocation} from './ledger';
+import PropertyLedger, {PaymentRegister, SystemBadge} from './PropertyLedger';
+import RecordPayment from './RecordPayment';
 import {reconciliationRows, type SystemCheckFilter, type DaisyCheckFilter} from './reconciliation-filters.ts';
 import { exportWorkbook } from './excel';
 import ImportWizard from './ImportWizard';
@@ -31,7 +33,7 @@ import { Presence, useExiting } from './Presence';
 import { loadPreferences, savePreferences, formatPaymentDate, type Preferences, type View, type StatusFilter } from './preferences';
 import './styles.css';
 import './property-table.css';
-import CastleMark from './CastleMark';
+
 import {useConfirmation} from './Confirmation';
 import CastleAssistant from './CastleAssistant';
 import type {AssistantRequest,AssistantReply} from './assistant-types';
@@ -51,18 +53,6 @@ function parseLandlordAmount(value:string) {
   return cents;
 }
 
-function LandlordPayout({property, mobile=false}: {property: Property; mobile?: boolean}) {
-  const {payToLandlord, airbnbReturned} = propertyAmounts(property);
-  if (!payToLandlord) return mobile ? null : <>—</>;
-  const amount = <>
-    {money(payToLandlord)}{' '}
-    {airbnbReturned > 0 && <small className="landlord-return">
-      {payToLandlord === airbnbReturned ? 'Returned' : `Includes ${money(airbnbReturned)} Returned`}
-    </small>}
-  </>;
-  return mobile ? <p className="mobile-bank-details"><strong>Pay To Landlord</strong> {amount}</p> : amount;
-}
-
 function LandlordAmountField({value,onChange,disabled,returned=0}:{value:string;onChange:(value:string)=>void;disabled:boolean;returned?:number}) {
   const hint=useId();
   return <div className="landlord-field">
@@ -73,16 +63,6 @@ function LandlordAmountField({value,onChange,disabled,returned=0}:{value:string;
       ? `The total already includes the ${money(returned)} Airbnb return. Enter a higher total only if Castle paid the landlord more.`
       : 'Record the amount Castle pays the landlord. This leaves collections and AR unchanged. Clear the field or enter zero to remove it.'}</p>
   </div>;
-}
-
-const hasPayment = (payment: Payment) => payment.amountCents !== null || payment.bundleCents !== null || payment.bankCents !== null;
-function PaymentStatus({property}: {property: Property}) {
-  const status = propertyStatus(property);
-  const tone = status === 'Partially Paid' ? 'partial' : status.toLowerCase();
-  return <>
-    <span className={`status-badge ${tone}`}><span />{status}</span>
-    {status === 'Overpaid' && <strong className="credit-value">{money(overpaid(property))}</strong>}
-  </>;
 }
 
 export default function App({ api, configured }: { api: Api; configured: boolean }) {
@@ -103,12 +83,14 @@ export default function App({ api, configured }: { api: Api; configured: boolean
   const [search, setSearch] = useState(initialLocation.search);
   const [manager, setManager] = useState(initialLocation.manager);
   const [selectedStatus, setStatus] = useState<StatusFilter>(initialLocation.status);
-  const status = view === 'properties' && (selectedStatus === 'paid' || selectedStatus === 'overpaid') ? 'all' : selectedStatus;
+  const status = view === 'properties' && selectedStatus!=='unverified' ? 'all' : selectedStatus;
   const [followUpFilter,setFollowUpFilter]=useState<FollowUpStatus|'all'>('all');
   useEffect(()=>{setFollowUpFilter('all');},[monthId,view]);
   const [systemFilter,setSystemFilter]=useState<SystemCheckFilter>('all');
   const [daisyFilter,setDaisyFilter]=useState<DaisyCheckFilter>('all');
   const [selected, setSelected] = useState<Property | null>(null);
+  const [recording,setRecording] = useState(false);
+  const [paymentId,setPaymentId] = useState<string>();
   const [adding, setAdding] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importListing,setImportListing]=useState<(Pick<Property,'name'|'manager'> & {total?:string})|undefined>();
@@ -170,21 +152,33 @@ export default function App({ api, configured }: { api: Api; configured: boolean
   const managerRecords = snapshot?.managers ?? [];
   const allManagers = [...new Set(snapshot?.months.flatMap(item => item.properties.map(property => property.manager).filter(Boolean)) ?? [])].sort();
   const shortDate = (date: string) => formatPaymentDate(date, preferences.dateFormat);
+  const owners = useMemo(()=>new Map(month?.properties.map(property=>[
+    property.id, snapshot ? listingOwners(snapshot,property.name).map(owner=>owner.name).join(', ') : ''
+  ])),[month,snapshot]);
+  const query = search.trim().toLowerCase();
   const filtered = properties.filter(property => {
-    const matchesSearch = `${property.name} ${property.manager}`.toLowerCase().includes(search.toLowerCase().trim());
+    const matchesSearch = matchesProperty(property, owners.get(property.id)??'', query, view!=='reconciliation') ||
+      property.payments.some(payment=>hasRecord(payment) && matchesPayment(payment,query));
     const matchesManager = manager === 'all' || property.manager === manager;
-    const matchesStatus = status === 'all' || (status === 'outstanding' && balance(property) > 0) || (status === 'paid' && propertyStatus(property) === 'Paid') || (status === 'overpaid' && overpaid(property) > 0) || (status === 'unverified' && property.payments.some(payment => hasPayment(payment) && !payment.verifiedByDaisy));
+    const matchesStatus = status === 'all' || (status === 'outstanding' && balance(property) > 0) || (status === 'paid' && propertyStatus(property) === 'Paid') || (status === 'overpaid' && overpaid(property) > 0) || (status === 'unverified' && property.payments.some(payment => hasRecord(payment) && !payment.verifiedByDaisy));
     return matchesSearch && matchesManager && matchesStatus;
   });
   const {total,received,outstanding,excess,covered,progress,airbnbReturned,dueCount:outstandingPropertyCount,creditCount} = portfolioTotals(properties);
   const showLandlord = landlordSupported || airbnbReturned > 0;
-  const visibleTotals = portfolioTotals(filtered);
+
   const propertyCount=view==='properties'?outstandingPropertyCount:properties.length;
   const followUpProperties=filtered.filter(p=>balance(p)>0&&(followUpFilter==='all'||(p.followUp?.status??'not_contacted')===followUpFilter));
-  const paymentRows=reconciliationRows(filtered,systemFilter,daisyFilter);
-  const payments = properties.flatMap(property => property.payments).filter(hasPayment);
+  const paymentRows=reconciliationRows(filtered,systemFilter,daisyFilter).filter(({property,payment})=>
+    hasRecord(payment) && (status!=='unverified' || !payment.verifiedByDaisy) &&
+    (matchesProperty(property,owners.get(property.id)??'',query,false) || matchesPayment(payment,query))
+  );
+  const ledgerKey = JSON.stringify([month?.id,search,manager,status,systemFilter,daisyFilter]);
+  const filtersActive = !!search || manager!=='all' || status!=='all' || systemFilter!=='all' || daisyFilter!=='all' || followUpFilter!=='all';
+  function resetFilters() {
+    setSearch(''); setManager('all'); setStatus('all'); setSystemFilter('all'); setDaisyFilter('all'); setFollowUpFilter('all');
+  }
+  const payments = properties.flatMap(property => property.payments).filter(hasRecord);
   const unverified = payments.filter(payment => !payment.verifiedByDaisy).length;
-  const verified = payments.length - unverified;
   const channelTotals = (['Airbnb', 'Vrbo', 'Owner'] as const).map(type => ({ type, cents: properties.reduce((sum, property) => sum + property.payments.filter(payment => payment.type === type && payment.receivedBy!=='owner').reduce((subtotal, payment) => subtotal + (payment.amountCents ?? 0), 0), 0) }));
 
   async function saveChanges(revision: string, changes: Change[], prepare?: (latest: Snapshot) => Change[]) {
@@ -221,7 +215,11 @@ export default function App({ api, configured }: { api: Api; configured: boolean
       },JSON.stringify({revision,changes:submitted}));
     },undefined,configured?'save':'preview');
   }
-  function openProperty(property: Property) { if(selected){openBackgroundPanel(selected.name);return;} pauseRefresh();setSelectedMonth(snapshot?.months.find(m=>m.properties.some(p=>p.id===property.id))??month??null);setSelectedRevision(snapshot?.revision??''); setSelected(property); }
+  function openProperty(property: Property, focusPayment?: string, addPayment=false) {
+    if(selected){openBackgroundPanel(selected.name);return;}
+    setRecording(addPayment);
+    setPaymentId(focusPayment);
+    pauseRefresh();setSelectedMonth(snapshot?.months.find(m=>m.properties.some(p=>p.id===property.id))??month??null);setSelectedRevision(snapshot?.revision??''); setSelected(property); }
   function openBankImport(targetMonth=month,file?:File,transfer?:OwnerTransfer) { if(bankImportOpen){if((file&&file!==bankFile)||(transfer&&transfer.id!==bankOwnerTransfer?.id))setNotice('A bank import is already open. Finish or close it before opening another transaction.');openBackgroundPanel('Import Bank Statement');return;} setBankMonth(targetMonth??null);setBankFile(file);setBankOwnerTransfer(transfer);pauseRefresh(); setBankImportOpen(true); }
   function openImport(targetMonth=month,file?:File,listing?:Pick<Property,'name'|'manager'> & {total?:string}) { if(importOpen){openBackgroundPanel('Import Spreadsheets');return;} setImportMonth(targetMonth??null);setImportListing(listing);setSpreadsheetFile(file);pauseRefresh(); setImportOpen(true); }
   function navigate(next: View) { setView(next); setSystemFilter('all'); setDaisyFilter('all'); setMobileNav(false); setStatus(preferences.defaultStatus); setSearch(''); }
@@ -247,11 +245,13 @@ export default function App({ api, configured }: { api: Api; configured: boolean
     <Presence present={mobileNav}>{exiting => <button className="nav-scrim" data-exiting={exiting} aria-label="Close navigation" onClick={() => setMobileNav(false)} disabled={exiting} />}</Presence>
     <aside className={`sidebar ${mobileNav ? 'is-open' : ''}`}>
       <a className="brand" href="#overview" onClick={event => { event.preventDefault(); navigate('overview'); }} aria-label="Castle Overview"><CastleWordmark/></a>
-      <nav aria-label="Main navigation" >
+      <nav aria-label="Main navigation">
+        <div className="nav-label">Receivables</div>
         <button className={view === 'overview' ? 'nav-item active' : 'nav-item'} onClick={() => navigate('overview')}><LayoutDashboard size={19} /><span>Overview</span>{view === 'overview' && <span className="nav-active-dot" />}</button>
         <button className={view === 'bundles' ? 'nav-item active' : 'nav-item'} onClick={() => navigate('bundles')}><Wallet size={19}/><span>Bundle Matching</span></button>
         <button className={view === 'properties' ? 'nav-item active' : 'nav-item'} onClick={() => navigate('properties')}><MessageSquareText size={19} /><span>Follow-Ups</span><span className="nav-count">{outstandingPropertyCount}</span></button>
         <button className={view === 'reconciliation' ? 'nav-item active' : 'nav-item'} onClick={() => navigate('reconciliation')}><ClipboardCheck size={19} /><span>Reconciliation</span>{unverified > 0 && <span className="nav-count">{unverified}</span>}</button>
+        <div className="nav-label">Directory</div>
         <button className={view === 'managers' ? 'nav-item active' : 'nav-item'} onClick={() => navigate('managers')}><Users size={19}/><span>Account Managers</span></button>
         <button className={view === 'owners' ? 'nav-item active' : 'nav-item'} onClick={() => navigate('owners')}><UserRound size={19}/><span>Property Owners</span></button>
         <button className={view === 'listings' ? 'nav-item active' : 'nav-item'} onClick={() => navigate('listings')}><Building2 size={19}/><span>Listings</span></button>
@@ -259,57 +259,148 @@ export default function App({ api, configured }: { api: Api; configured: boolean
       <div style={{ marginTop: 'auto' }} ><TeamMenu onSettings={() => setSettingsOpen(true)} onHelp={() => setHelpOpen(true)} /></div>
     </aside>
     <div className="main-shell">
-      <header className="topbar"><div className="breadcrumbs"><button className="icon-button mobile-menu" aria-label="Open navigation" aria-expanded={mobileNav} onClick={() => setMobileNav(!mobileNav)}><Menu size={22} /></button><span>Workspace</span><ChevronRight size={14} /><strong>{view === 'listings' ? 'Listings' : view === 'owners' ? 'Property Owners' : view === 'bundles' ? 'Bundle Matching' : view === 'managers' ? "Account Managers" : view === 'overview' ? 'Overview' : view === 'properties' ? "Follow-Ups" : 'Reconciliation'}</strong></div><div className="topbar-right"><span className={`connection-indicator ${configured ? 'connected' : ''}`}><span />{configured ? 'Google Sheets Connected · Auto-Refresh On' : "Preview Workspace"}</span><span className="topbar-divider" /><span className="top-avatar" title="Shared Castle Workspace"><CastleMark/></span></div></header>
+      <header className="topbar"><div className="breadcrumbs"><button className="icon-button mobile-menu" aria-label="Open navigation" aria-expanded={mobileNav} onClick={() => setMobileNav(!mobileNav)}><Menu size={22} /></button><span>Accounts Receivable</span><ChevronRight size={14} /><strong>{view === 'listings' ? 'Listings' : view === 'owners' ? 'Property Owners' : view === 'bundles' ? 'Bundle Matching' : view === 'managers' ? "Account Managers" : view === 'overview' ? 'Overview' : view === 'properties' ? "Follow-Ups" : 'Reconciliation'}</strong></div><div className="topbar-right">
+        <span className={`connection-indicator ${configured && !syncError && !readError ? 'connected' : ''}`}>
+          <span/>{!configured ? 'Preview · Resets on Reload' : syncError || readError ? 'Sync Interrupted' : !snapshot ? 'Connecting…' : refreshPaused ? 'Auto-Refresh Paused' : 'Google Sheets Connected'}
+        </span>
+        <span className="topbar-divider"/>
+        <button className="guide-trigger" onClick={()=>setHelpOpen(true)} aria-label="Quick Guide"><BookOpen size={16}/><span>Quick Guide</span></button>
+      {snapshot && <CastleAssistant snapshot={snapshot} monthId={monthId} ask={configured?api.assistant:undefined} onApply={saveChanges} onImport={(kind,file,targetMonth)=>{const target=snapshot.months.find(m=>m.id===targetMonth);if(!target)return;setMonthId(targetMonth);if(kind==='bank')openBankImport(target,file);else openImport(target,file);}}/>}
+      </div></header>
       <main>
-        {!configured && <div className="preview-banner"><span><FileSpreadsheet size={16} /><strong>Preview Data</strong><span className="preview-copy"> · contact your workspace administrator for shared records</span></span></div>}
-        <section className="page-heading"><div><div className="eyebrow">YOUR PORTFOLIO, AT A GLANCE</div><h1>{view === 'listings' ? 'Listings' : view === 'owners' ? 'Property Owners' : view === 'bundles' ? 'Bundle Matching' : view === 'managers' ? "Account Managers" : view === 'overview' ? "Monthly Overview" : view === 'properties' ? "Property Follow-Ups" : "Payment Reconciliation"}</h1><p>{view === 'listings' ? 'Manage every property, assign its owner and account manager, and add monthly records when needed.' : view === 'owners' ? 'Map property owners and apply their bank payments to outstanding balances.' : view === 'bundles' ? 'Confirm Airbnb payouts against your bank deposits.' : view === 'managers' ? 'One place for assigned listings, tasks, and team updates.' : view === 'overview' ? 'A clear picture of what’s collected and what’s coming in.' : view === 'properties' ? 'Track owner conversations, assign managers, and keep the next step clear.' : 'Match bank deposits and review your monthly payments.'}</p></div><div className="heading-actions">{view!=='listings'&&<div className="month-select"><CalendarDays size={17} /><select aria-label="Reporting Month" value={month?.id ?? ''} disabled={!snapshot?.months.length} onChange={event => { setMonthId(event.target.value); setManager(preferences.defaultManager); setStatus(preferences.defaultStatus); setSearch(''); }}>{snapshot?.months.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}{!snapshot?.months.length && <option value="">Reporting Month</option>}</select><ChevronDown size={14} /></div>}<button className="icon-button sync-button" onClick={() => void load()} disabled={loading || refreshPaused} aria-label="Refresh Records" title="Refresh Records"><RefreshCw size={18} className={loading ? 'spin' : ''} /></button></div></section>
-        {syncError&&<div className="error-banner" role="status"><span>Automatic refresh could not connect. Showing your last loaded data; retrying automatically.</span><button disabled={refreshPaused||loading} onClick={()=>void load()}>Retry <RefreshCw size={14}/></button></div>}
+        <section className="page-heading"><div><h1>{view === 'listings' ? 'Listings' : view === 'owners' ? 'Property Owners' : view === 'bundles' ? 'Bundle Matching' : view === 'managers' ? "Account Managers" : view === 'overview' ? "Monthly Overview" : view === 'properties' ? "Property Follow-Ups" : "Payment Reconciliation"}</h1></div><div className="heading-actions">{view!=='listings'&&<div className="month-select"><CalendarDays size={17} /><select aria-label="Reporting Month" value={month?.id ?? ''} disabled={!snapshot?.months.length} onChange={event => { setMonthId(event.target.value); setSystemFilter('all'); setDaisyFilter('all'); setManager(preferences.defaultManager); setStatus(preferences.defaultStatus); setSearch(''); }}>{snapshot?.months.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}{!snapshot?.months.length && <option value="">Reporting Month</option>}</select><ChevronDown size={14} /></div>}<button className="icon-button sync-button" onClick={() => void load()} disabled={loading || refreshPaused} aria-label="Refresh Records" title="Refresh Records"><RefreshCw size={18} className={loading ? 'spin' : ''} /></button></div></section>
+        {syncError&&<div className="error-banner" role="status"><span>Showing saved records while we reconnect.</span><button disabled={refreshPaused||loading} onClick={()=>void load()}>Retry <RefreshCw size={14}/></button></div>}
         {(error||readError) && <div className="error-banner" role="alert"><span>{error||readError}</span><button  onClick={() => void load()}>Retry <RefreshCw size={14} /></button></div>}
-        <RetainedWorkspace activeKey={workspaceKey} retainKeys={[...dirtyWorkspaces.current]}>{loading && !snapshot ? <div className="loading-state" role="status"><Loader2 size={28} className="spin" /><h2>Loading your portfolio</h2><p>Getting the latest monthly records…</p></div> : !snapshot ? <div className="empty-state"><FileSpreadsheet size={34} /><h2>Your records couldn’t be loaded</h2><p>Check your connection and try again.</p><button className="button primary" onClick={() => void load()}>Try again</button><p>If this continues, contact your workspace administrator.</p></div> : view === 'listings' ? <Listings snapshot={snapshot} monthId={month?.id??''} onDirtyChange={followUpEditing} onSave={saveChanges} onImport={(listing,targetMonth,options)=>openImport(targetMonth,undefined,{name:listing.name,...options})}/> : view === 'owners' ? <PropertyOwners snapshot={snapshot} monthId={month?.id??''} onDirtyChange={followUpEditing} onSave={(revision,change)=>saveChanges(revision,[change])} onOpenListing={openProperty} onBankImport={()=>openBankImport()} onAllocateReceipt={transfer=>openBankImport(month??snapshot.months.find(item=>item.id===transfer.monthId),undefined,transfer)}/> : view === 'managers' ? <AccountManagers snapshot={snapshot} monthId={month?.id??''} onDirtyChange={followUpEditing} onSave={(revision,change)=>saveChanges(revision,[change])} onOpenListing={(id,property)=>{setMonthId(id);setManager('all');setStatus('all');setSearch(property.name);setView(property.bundleOnly?'bundles':'properties');if(property.bundleOnly)openProperty(property);}}/> : !month ? <div className="empty-state"><CalendarDays size={34} /><h2>No monthly records yet</h2><p>Add a monthly tab in your connected Google Sheet, then refresh.</p><button className="button secondary" onClick={() => void load()}><RefreshCw size={16} />Refresh Records</button></div> : view === 'bundles' ? <BundleMatching key={month.id} month={month} onImport={openImport} onBankImport={openBankImport} onOpen={openProperty} onExport={()=>void download()}/> : <>
-          <section className="metrics with-credits" aria-label="Monthly Totals">
-            <Metric title="Total Expected" value={money(total)} detail={`${properties.length} ${properties.length === 1 ? 'property' : 'properties'} this month`} icon={<Wallet size={19} />} />
-            <Metric title="Amount Collected" value={money(received)} detail={`${progress}% of charges covered`} icon={<ArrowDownLeft size={20} />} tone="green" adornment={<span className="metric-mini-bar"><span style={{ width: `${progress}%` }} /></span>} />
-            <Metric title="Outstanding Balance" value={money(outstanding)} detail={`${outstandingPropertyCount} ${outstandingPropertyCount === 1 ? 'property' : 'properties'} with a balance`} icon={<Clock3 size={19} />} tone="amber" />
-            <Metric title="Overpaid" value={money(excess)} detail={`${creditCount} ${creditCount === 1 ? 'property' : 'properties'} with credit`} icon={<WalletCards size={19} />} tone="credit" />
-            <Metric title="Awaiting Verification" value={String(unverified).padStart(2, '0')} detail={`${verified} of ${payments.length} payments verified by Daisy`} icon={<ShieldCheck size={19} />} tone="blue" adornment={<span className="metric-caption">PAYMENTS</span>} />
-          </section>
-          <div className={`content-layout ${view !== 'overview' ? 'full-width' : ''}`}>
-            <section className="records-panel panel">
-              <div className="panel-heading"><div><h2>{view === 'reconciliation' ? "Payment Register" : view === 'properties' ? "Owner Follow-Ups" : "Property Overview"}<span className="count-pill">{propertyCount}</span></h2><p>{view === 'reconciliation' ? paymentRows.some(({payment})=>payment.type==='Owner'&&payment.bundleCents!==null) ? 'Owner bundles show the full deposit. Each property receives credit only for its share.' : 'Compare payout bundles with bank deposits.' : view === 'properties' ? 'Update the status, notes, and manager for each property.' : `Track collections across your ${month.label} portfolio.`}</p></div><div className="panel-actions" ><button className="button secondary compact" onClick={()=>{if(adding){openBackgroundPanel('Add Property');return;}pauseRefresh();setAddingMonth(month??null);setAddingRevision(snapshot?.revision??'');setAdding(true);}}><Plus size={16}/><span>Add Property</span></button><button className="button secondary compact" onClick={()=>openImport()}><Upload size={15} /><span>Import Excel</span></button><button className="button primary compact" onClick={()=>openBankImport()}><Upload size={16} /><span>Import Bank Statement</span></button></div></div>
-              <div className="record-tabs" aria-label="Filter property records">
-                <button className={status === 'all' ? 'selected' : ''} onClick={() => setStatus('all')}>All Properties <span>{propertyCount}</span></button>
-                <button className={status === 'outstanding' ? 'selected' : ''} onClick={() => setStatus('outstanding')}>Outstanding <span>{outstandingPropertyCount}</span></button>
-                {view !== 'properties' && <>
-                  <button className={status === 'paid' ? 'selected' : ''} onClick={() => setStatus('paid')}>Paid</button>
-                  <button className={status === 'overpaid' ? 'selected' : ''} onClick={() => setStatus('overpaid')}>Overpaid <span>{creditCount}</span></button>
-                </>}
-                {view === 'reconciliation' && <span className="payment-row-count" role="status">{paymentRows.length} payment rows</span>}{view==='properties'&&<span className="payment-row-count follow-up-row-count"><span role="status">{followUpProperties.length} properties</span><button type="button" className="fu-manage-link" onClick={()=>navigate('managers')}>Manage Managers</button></span>}
+        <RetainedWorkspace activeKey={workspaceKey} retainKeys={[...dirtyWorkspaces.current]}>{loading && !snapshot ? <div className="loading-state" role="status"><Loader2 size={28} className="spin" /><h2>Loading Monthly Records…</h2></div> : !snapshot ? <div className="empty-state"><FileSpreadsheet size={34} /><h2>Your records couldn’t be loaded</h2><p>Check your connection and try again.</p><button className="button primary" onClick={() => void load()}>Try again</button></div> : view === 'listings' ? <Listings snapshot={snapshot} monthId={month?.id??''} onDirtyChange={followUpEditing} onSave={saveChanges} onImport={(listing,targetMonth,options)=>openImport(targetMonth,undefined,{name:listing.name,...options})}/> : view === 'owners' ? <PropertyOwners snapshot={snapshot} monthId={month?.id??''} onDirtyChange={followUpEditing} onSave={(revision,change)=>saveChanges(revision,[change])} onOpenListing={openProperty} onBankImport={()=>openBankImport()} onAllocateReceipt={transfer=>openBankImport(month??snapshot.months.find(item=>item.id===transfer.monthId),undefined,transfer)}/> : view === 'managers' ? <AccountManagers snapshot={snapshot} monthId={month?.id??''} onDirtyChange={followUpEditing} onSave={(revision,change)=>saveChanges(revision,[change])} onOpenListing={(id,property)=>{setMonthId(id);setManager('all');setStatus('all');setSearch(property.name);setView(property.bundleOnly?'bundles':'properties');if(property.bundleOnly)openProperty(property);}}/> : !month ? <div className="empty-state"><CalendarDays size={34} /><h2>No monthly records yet</h2><p>Add a monthly tab in your connected Google Sheet, then refresh.</p><button className="button secondary" onClick={() => void load()}><RefreshCw size={16} />Refresh Records</button></div> : view === 'bundles' ? <BundleMatching key={month.id} month={month} onImport={openImport} onBankImport={openBankImport} onOpen={openProperty} onExport={()=>void download()}/> : <>
+          <section className="monthly-summary" aria-label="Monthly Totals">
+            <div className="monthly-metrics">
+              <Metric title="Total Expected" value={money(total)} detail={`${properties.length} ${properties.length===1?'property':'properties'} this month`} icon={<Wallet size={17}/>}/>
+              <Metric title="Amount Collected" value={money(received)} detail={`${progress}% of charges covered`} icon={<ArrowDownLeft size={18}/>} tone="green"/>
+              <Metric title="Outstanding Balance" value={money(outstanding)} detail={`${outstandingPropertyCount} ${outstandingPropertyCount===1?'property':'properties'} with a balance`} icon={<Clock3 size={17}/>} tone="amber"/>
+              <Metric title="Overpaid" value={money(excess)} detail={`${creditCount} ${creditCount===1?'property':'properties'} with credit`} icon={<WalletCards size={17}/>} tone="credit"/>
+              <Metric title="Awaiting Verification" value={String(unverified)} detail={`${payments.length-unverified} of ${payments.length} checked by Daisy`} icon={<ShieldCheck size={17}/>} tone="blue"
+                adornment={<button className="review-payments" onClick={()=>{navigate('reconciliation');resetFilters();setDaisyFilter('pending');}}>Review<ArrowRight size={13}/></button>}/>
+            </div>
+            {view==='overview' && <details className="monthly-breakdown">
+              <summary>
+                <span className="progress-label">Collection Progress</span>
+                <span className="coverage-track"><span style={{width:progress+'%'}}/></span><b>{progress}%</b>
+                <span className="breakdown-label">Monthly Breakdown<ChevronDown size={15}/></span>
+              </summary>
+              <div className="breakdown-body">
+                <div>
+                  <h3>Payment Sources</h3>
+                  {channelTotals.map(({type,cents})=><p key={type}><span>{type}</span><b>{money(cents)}</b></p>)}
+                  <p><strong>Collected By Castle</strong><b>{money(received)}</b></p>
+                </div>
+                <div>
+                  <h3>Applied To Charges</h3>
+                  <p>Collected<b>{money(received)}</b></p>
+                  <p>Returned To Landlords<b>{money(airbnbReturned)}</b></p>
+                  <p>Overpaid<b>{money(excess)}</b></p>
+                  <p><strong>Applied To Charges</strong><b>{money(covered)}</b></p>
+                </div>
+                <div>
+                  <h3>Reading The Totals</h3>
+                  <p>Filters only affect the records below.</p>
+                  <p>Collections include Airbnb returns and exclude direct owner payouts. Credits stay with each property.</p>
+                </div>
               </div>
-              <div className={view === 'reconciliation' ? 'filter-row reconciliation-filter-row' : view==='properties'?'filter-row follow-up-filter-row':'filter-row'} ><label className="search-field"><Search size={17} /><input type="search" placeholder="Search properties…" aria-label="Search properties" value={search} onChange={event => setSearch(event.target.value)} /></label><div className="select-field"><select aria-label="Filter by manager" value={manager} onChange={event => setManager(event.target.value)}><option value="all">All Managers</option>{manager !== 'all' && !managers.includes(manager) && <option value={manager}>{manager} (no records this month)</option>}{managers.map(item => <option key={item} value={item}>{item}</option>)}</select><ChevronDown size={14} /></div><div className="select-field status-select"><select aria-label="Filter by status" value={status} onChange={event => setStatus(event.target.value as StatusFilter)}><option value="all">All Statuses</option><option value="outstanding">Outstanding</option>{view!=='properties'&&<><option value="paid">Paid</option><option value="overpaid">Overpaid</option></>}<option value="unverified">Needs Verification</option></select><ChevronDown size={14} /></div>{view==='properties'&&<div className="select-field"><select aria-label="Filter by follow-up status" value={followUpFilter} onChange={e=>setFollowUpFilter(e.target.value as FollowUpStatus|'all')}><option value="all">Follow-up: All</option>{followUpStatuses.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}</select><ChevronDown size={14}/></div>}{view === 'reconciliation' && <><div className="select-field"><select aria-label="Filter by system check" value={systemFilter} onChange={e=>setSystemFilter(e.target.value as SystemCheckFilter)}><option value="all">System: All</option><option value="Matched">System: Matched</option><option value="Mismatch">System: Mismatch</option><option value="Pending">System: Pending</option><option value="Owner Received">Owner Received</option></select><ChevronDown size={14}/></div><div className="select-field"><select aria-label="Filter by Daisy check" value={daisyFilter} onChange={e=>setDaisyFilter(e.target.value as DaisyCheckFilter)}><option value="all">Daisy: All</option><option value="verified">Daisy: Verified</option><option value="pending">Daisy: Pending</option></select><ChevronDown size={14}/></div></>}</div>
-              {view === 'properties' ? <div inert={loading} aria-busy={loading}><FollowUps key={month.id} properties={followUpProperties} managers={managerRecords} revision={snapshot.revision} onDirtyChange={followUpEditing} onOpen={openProperty} onSave={async (revision, change) => { await saveChanges(revision, [change]); }} /></div> : (filtered.length === 0 || (view === 'reconciliation' && paymentRows.length === 0)) ? <div className="empty-state compact-empty"><Search size={28} /><h3>{properties.length ? 'No matching properties' : 'Your first property starts here'}</h3><p>{properties.length ? 'Try a different search or clear your filters.' : 'Import an Excel file to start tracking monthly collections.'}</p><button className="button secondary" onClick={() => { if (!properties.length) openImport(); else { setSearch(''); setManager('all'); setStatus('all'); setSystemFilter('all'); setDaisyFilter('all'); } }}>{properties.length ? "Clear Filters" : "Import Excel"}</button></div> : view === 'reconciliation' ? <div className="table-scroll"><table className="reconciliation-table"><thead><tr><th>Property / payment</th><th className="number">Received</th><th>Payout Date</th><th className="number">Bundle</th><th className="number">Bank Deposit</th><th>System Check</th><th>Daisy Check</th><th><span className="sr-only">Open</span></th></tr></thead><tbody>{paymentRows.map(({property,payment,index}) => <tr key={payment.id}><td><button className="table-property-button" onClick={() => openProperty(property)}><strong>{property.name}</strong><span>{payment.type} {payment.type === 'Airbnb' ? index + 1 : ''}</span></button></td><td className="number">{money(payment.amountCents)}</td><td>{shortDate(payment.payoutDate)}</td><td className="number">{money(payment.bundleCents)}</td><td className="number">{money(payment.bankCents)}</td><td><SystemBadge payment={payment} /></td><td><span className={`verification-label ${payment.verifiedByDaisy ? 'verified' : ''}`}>{payment.verifiedByDaisy ? <CheckCheck size={14} /> : <Clock3 size={14} />}{payment.verifiedByDaisy ? 'Verified' : 'Pending'}</span></td><td><button className="icon-button" onClick={() => openProperty(property)} aria-label={`Edit ${property.name} payments`}><ChevronRight size={17} /></button></td></tr>)}</tbody></table></div> : <>
-                <div className="table-scroll property-table-wrap"><table className={showLandlord?'property-table with-landlord':'property-table'}><colgroup><col className="property-column"/><col className="amount-column"/><col className="amount-column"/><col className="amount-column"/>{showLandlord&&<col className="landlord-column"/>}<col className="bank-column"/><col className="status-column"/><col className="action-column"/></colgroup><thead><tr><th>Property</th><th className="number">Expected</th><th className="number">Collected</th><th className="number">Outstanding</th>{showLandlord&&<th className="number landlord-amount" title="Landlord total including Airbnb excess already returned by Castle">Pay To Landlord</th>}<th>Bank Details</th><th>Status</th><th><span className="sr-only">Open property</span></th></tr></thead><tbody>{filtered.map((property, index) => <tr key={property.id}><td><button className="property-name-cell" title={property.name} onClick={() => openProperty(property)}><span className={`property-icon tint-${index % 3}`}><Building2 size={21} strokeWidth={1.6} /></span><span><strong>{property.name}</strong><small>{property.manager || 'No manager assigned'}</small></span></button></td><td className="number">{money(property.totalCents)}</td><td className="number collected-cell">{money(collected(property))}</td><td className="number balance-cell">{money(balance(property))}</td>{showLandlord&&<td className="number landlord-amount"><LandlordPayout property={property}/></td>}<td className="bank-details-cell" title={propertyBanks(property).join(', ') || 'Not Specified'}>{propertyBanks(property).join(', ') || 'Not Specified'}</td><td className="payment-status"><PaymentStatus property={property} /></td><td><button className="icon-button row-open" onClick={() => openProperty(property)} aria-label={`Open ${property.name}`}><ChevronRight size={17} /></button></td></tr>)}</tbody><tfoot><tr><td>Portfolio Total</td><td className="number">{money(visibleTotals.total)}</td><td className="number collected-cell">{money(visibleTotals.received)}</td><td className="number balance-cell">{money(visibleTotals.outstanding)}</td>{showLandlord&&<td className="number landlord-amount">{money(visibleTotals.payToLandlord||null)}</td>}<td /><td className="payment-status">{visibleTotals.excess>0 && <><small>Overpaid</small><strong className="credit-value">{money(visibleTotals.excess)}</strong></>}</td><td /></tr></tfoot></table></div>
-                <div className="property-mobile-list">{filtered.map((property, index) => <button className="property-mobile-card" key={property.id} onClick={() => openProperty(property)}><div className="mobile-property-heading"><span className={`property-icon tint-${index % 3}`}><Building2 size={20} /></span><span><strong>{property.name}</strong><small>{property.manager || 'No manager assigned'}</small></span><ChevronRight size={18} /></div><div className="mobile-property-amounts"><span><small>Expected</small><strong>{money(property.totalCents)}</strong></span><span><small>Collected</small><strong className="collected-cell">{money(collected(property))}</strong></span><span><small>Outstanding</small><strong>{money(balance(property))}</strong></span></div>{showLandlord&&<LandlordPayout property={property} mobile/>}<p className="mobile-bank-details"><strong>Bank Details</strong> {propertyBanks(property).join(', ') || 'Not Specified'}</p><span className="mobile-status"><PaymentStatus property={property} /></span></button>)}</div>
-              </>}
-              <div className="table-footer"><span>Showing {view === 'properties' ? followUpProperties.length : filtered.length} of {propertyCount} properties</span><button onClick={()=>{pauseRefresh();setBankReportOpen(true);}}><ArrowDownToLine size={15}/>Bank Report</button><button onClick={() => void download()} disabled={exporting}><ArrowDownToLine size={15} />{exporting ? 'Exporting…' : "Export Workbook"}</button></div>
+            </details>}
+          </section>
+          <div className="content-layout full-width">
+            <section className={`records-panel panel records-${view}`}>
+              <div className="panel-heading">
+                <div>
+                  <h2>{view==='reconciliation'?'Payment Register':view==='properties'?'Owner Follow-Ups':'Property Records'}
+                    <span className="count-pill">{view==='reconciliation'?paymentRows.length:view==='properties'?followUpProperties.length:filtered.length}</span>
+                  </h2>
+                  {view==='reconciliation' && <p>Count each payment once, even when the bundle repeats.</p>}
+                </div>
+                <div className="panel-actions">
+                  <button className="button secondary compact" onClick={()=>openImport()}><FileSpreadsheet size={16}/>Import Excel / CSV</button>
+                  <button className="button secondary compact" onClick={()=>openBankImport()}><Landmark size={16}/>Import Bank Statement</button>
+                  <button className="button primary compact" onClick={()=>{
+                    if(adding){openBackgroundPanel('Add Property');return;}
+                    pauseRefresh();setAddingMonth(month);setAddingRevision(snapshot.revision);setAdding(true);
+                  }}><Plus size={16}/>Add Property</button>
+                </div>
+              </div>
+              {view==='overview' && <div className="record-tabs" aria-label="Filter Property Records">
+                {(['all','outstanding','paid','overpaid'] as const).map((key,index)=>
+                  <button key={key} aria-pressed={status===key} className={status===key?'selected':''} onClick={()=>setStatus(key)}>
+                    {['All Properties','Outstanding','Paid','Overpaid'][index]}
+                    <span>{[properties.length,outstandingPropertyCount,properties.length-outstandingPropertyCount-creditCount,creditCount][index]}</span>
+                  </button>
+                )}
+                <button className={status==='unverified'?'selected':''} aria-pressed={status==='unverified'} onClick={()=>setStatus('unverified')}>Needs Verification</button>
+              </div>}
+              <div className={`filter-row ${view}-filter-row`}>
+                <label className="search-field"><Search size={17}/>
+                  <input type="search" placeholder="Search property, owner, bank or amount…" aria-label="Search properties" value={search} onChange={event=>setSearch(event.target.value)}/>
+                </label>
+                <div className="select-field"><select aria-label="Filter by manager" value={manager} onChange={event=>setManager(event.target.value)}>
+                  <option value="all">All Managers</option>
+                  {manager!=='all' && !managers.includes(manager) && <option value={manager}>{manager} (no records this month)</option>}
+                  {managers.map(item=><option key={item} value={item}>{item}</option>)}
+                </select><ChevronDown size={14}/></div>
+                <div className="select-field status-select"><select aria-label="Filter by status" value={status} onChange={event=>{setStatus(event.target.value as StatusFilter);if(event.target.value==='unverified')setDaisyFilter('all');}}>
+                  <option value="all">{view==='properties'?'All Outstanding':'All Statuses'}</option>
+                  {view!=='properties' && <><option value="outstanding">Outstanding</option><option value="paid">Paid</option><option value="overpaid">Overpaid</option></>}
+                  <option value="unverified">Needs Verification</option>
+                </select><ChevronDown size={14}/></div>
+                {view==='properties' && <div className="select-field"><select aria-label="Filter by follow-up status" value={followUpFilter} onChange={e=>setFollowUpFilter(e.target.value as FollowUpStatus|'all')}>
+                  <option value="all">Follow-Up · All</option>{followUpStatuses.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}
+                </select><ChevronDown size={14}/></div>}
+                {view==='reconciliation' && <>
+                  <div className="select-field"><select aria-label="Filter by system check" value={systemFilter} onChange={e=>setSystemFilter(e.target.value as SystemCheckFilter)}>
+                    <option value="all">All System Checks</option><option value="Matched">Matched</option><option value="Mismatch">Mismatch</option><option value="Pending">Pending</option><option value="Owner Received">Owner Received</option>
+                  </select><ChevronDown size={14}/></div>
+                  <div className="select-field"><select aria-label="Filter by Daisy check" value={daisyFilter} onChange={e=>{setDaisyFilter(e.target.value as DaisyCheckFilter);if(status==='unverified')setStatus('all');}}>
+                    <option value="all">All Daisy Checks</option><option value="verified">Daisy Verified</option><option value="pending">Daisy Pending</option>
+                  </select><ChevronDown size={14}/></div>
+                </>}
+                {filtersActive && (view==='properties'|| (filtered.length>0 && (view!=='reconciliation'|| paymentRows.length>0))) && <button className="clear-filters" onClick={resetFilters}><X size={14}/>Clear Filters</button>}
+                {view==='properties' && <button type="button" className="fu-manage-link" onClick={()=>navigate('managers')}>Manage Managers</button>}
+              </div>
+              {view==='properties' ?
+                <div inert={loading} aria-busy={loading}><FollowUps key={month.id} properties={followUpProperties} managers={managerRecords} revision={snapshot.revision} onDirtyChange={followUpEditing} onOpen={openProperty} onSave={async (revision, change) => { await saveChanges(revision, [change]); }}/></div>
+                : !filtered.length || (view==='reconciliation' && !paymentRows.length) ?
+                  <div className="empty-state compact-empty"><Search size={28}/>
+                    <h3>{view==='reconciliation'?'No matching payments':properties.length?'No matching properties':'No properties this month'}</h3>
+                    <p>{filtersActive?'Try another search or clear your filters.':view==='reconciliation'?'Add a payment from Overview or import a bank statement.':'Add a property or import a spreadsheet to get started.'}</p>
+                    {filtersActive && <button className="button secondary" onClick={resetFilters}>Clear Filters</button>}
+                  </div>
+                : view==='reconciliation' ?
+                  <PaymentRegister key={ledgerKey} rows={paymentRows} shortDate={shortDate} onOpen={openProperty}/>
+                : <PropertyLedger key={ledgerKey} properties={filtered} owners={owners} showLandlord={showLandlord}
+                    shortDate={shortDate} onOpen={openProperty} spreadsheetUrl={configured?snapshot.spreadsheetUrl:undefined} onPayment={property=>openProperty(property,undefined,true)}/>}
+              <div className="table-footer">
+                <span>{view==='reconciliation'?`${paymentRows.length} of ${payments.length} payments`:`${view==='properties'?followUpProperties.length:filtered.length} of ${propertyCount} properties`}</span>
+                <button onClick={()=>{pauseRefresh();setBankReportOpen(true);}}><ArrowDownToLine size={15}/>Bank Report</button>
+                <button onClick={()=>void download()} disabled={exporting}><ArrowDownToLine size={15}/>{exporting?'Exporting…':'Export Workbook'}</button>
+              </div>
             </section>
-            {view === 'overview' && <aside className="summary-column">
-              <section className="panel collection-panel"><div className="section-title"><h2>Collection Progress</h2><span className="subtle-icon"><Wallet size={17} /></span></div><div className={Number.isInteger(progress) ? "progress-donut" : "progress-donut precise"} style={{ background: `conic-gradient(var(--green) 0% ${progress}%, #e5e7eb ${progress}% 100%)` }} role="img" aria-label={`${progress}% of expected amount collected`}><div><strong>{progress}<span>%</span></strong><small>collected</small></div></div><div className="progress-legend"><div><span><i className="legend-dot green" />Applied To Charges</span><strong>{money(covered)}</strong></div>{airbnbReturned>0&&<div><span><i className="legend-dot returned"/>Returned To Landlords</span><strong>{money(airbnbReturned)}</strong></div>}<div><span><i className="legend-dot gray" />Outstanding</span><strong>{money(outstanding)}</strong></div></div><div className="collection-note"><span className="note-icon"><ArrowUpRight size={16} /></span><p>{!total ? 'No charges this month.' : !outstanding ? 'Your expected amount is fully collected.' : <><strong>{money(outstanding)}</strong> left to collect this month.</>}</p></div></section>
-              <section className="panel channel-panel"><h2>Payment Sources</h2><p>Collected by channel</p><div className="channel-stack">{channelTotals.map(channel => <div className="channel-row" key={channel.type}><span className={`channel-icon ${channel.type.toLowerCase()}`}>{channel.type === 'Airbnb' ? 'A' : channel.type === 'Vrbo' ? 'V' : <Building2 size={16} />}</span><div><span>{channel.type}</span><div className="channel-bar"><span style={{ width: `${received > 0 ? Math.max(0, channel.cents / received * 100) : 0}%` }} /></div></div><strong>{money(channel.cents)}</strong></div>)}</div></section>
-            </aside>}
           </div>
-          {view === 'overview' && <section className="review-callout"><span className="review-icon"><ClipboardCheck size={24} /></span><div><h3>{unverified ? 'A little review goes a long way.' : 'Keep every payment accounted for.'}</h3><p>{unverified ? `${unverified} payments are waiting for Daisy’s verification. Review payout and bank details to close the loop.` : 'Use reconciliation to match payout bundles to bank deposits and verify your records.'}</p></div><button className="button secondary" onClick={() => { setView('reconciliation'); setStatus('unverified'); }}>Review Payments<ArrowRight size={16} /></button></section>}
           <footer className="page-footer"><span><span className={`footer-dot ${configured ? 'live' : ''}`} />{configured ? 'Shared Google Sheets records' : 'Temporary preview · changes reset on reload'}</span><span>{snapshot.updatedAt ? `Records updated ${new Date(snapshot.updatedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'Ready to review'}{snapshot.spreadsheetUrl && <a href={snapshot.spreadsheetUrl} target="_blank" rel="noreferrer">Open Spreadsheet<ExternalLink size={12} /></a>}</span></footer>
         </>}</RetainedWorkspace>
       </main>
-      {snapshot && <CastleAssistant snapshot={snapshot} monthId={monthId} ask={configured?api.assistant:undefined} onApply={saveChanges} onImport={(kind,file,targetMonth)=>{const target=snapshot.months.find(m=>m.id===targetMonth);if(!target)return;setMonthId(targetMonth);if(kind==='bank')openBankImport(target,file);else openImport(target,file);}}/>}
     </div>
     <Presence present={!!notice}>{exiting => <div className="toast" role="status" data-exiting={exiting} inert={exiting}><CheckCircle2 size={18} />{notice}<button className="icon-button" aria-label="Dismiss notification" onClick={() => setNotice('')}><X size={16} /></button></div>}</Presence>
-    <Presence present={!!selected}>{selected && <PropertyDrawer landlordSupported={landlordSupported} managers={managerRecords} editingSupported={snapshot?.recordEditingSchema===1} key={selected.id} property={selected} monthLabel={selectedMonth?.label ?? ''} configured={configured} onClose={() => setSelected(null)} onSave={async changes => { await saveChanges(selectedRevision,changes); setSelected(null); }} />}</Presence>
+    <Presence present={!!selected}>{selected && (recording ?
+      <RecordPayment property={selected} monthLabel={selectedMonth?.label??''} configured={configured}
+        allowOwnerPayout={snapshot?.airbnbRecipientSchema===1} allowBankDetails={snapshot?.bankDetailsSchema===1}
+        onClose={()=>setSelected(null)} onSave={async changes=>{await saveChanges(selectedRevision,changes);setSelected(null);}}/> :
+      <PropertyDrawer landlordSupported={landlordSupported} managers={managerRecords} editingSupported={snapshot?.recordEditingSchema===1}
+        key={selected.id} property={selected} monthLabel={selectedMonth?.label ?? ''} configured={configured} focusPayment={paymentId}
+        onAddPayment={()=>setRecording(true)} onClose={() => setSelected(null)}
+        onSave={async changes => { await saveChanges(selectedRevision,changes); setSelected(null); }} />
+    )}</Presence>
     <Presence present={adding && !!addingMonth}>{adding && addingMonth && <AddProperty landlordSupported={landlordSupported} propertyCatalog={snapshot?listingSuggestions(snapshot):[]} managers={managerRecords} onManageManagers={()=>{setAdding(false);navigate('managers');}} month={addingMonth} onClose={() => setAdding(false)} onSave={async changes => { await saveChanges(addingRevision,changes); setAdding(false); }} />}</Presence>
     <Presence present={bankImportOpen && !!bankMonth}>{bankImportOpen && bankMonth && <BankStatementImport ask={configured?api.assistant:undefined} snapshot={snapshot??undefined} initialFile={bankFile} initialOwnerTransfer={bankOwnerTransfer} month={bankMonth} supported={snapshot?.bankReceiptSchema===1} onClose={()=>setBankImportOpen(false)} onApply={async (changes,prepare)=>{await saveChanges(snapshot!.revision,changes,prepare);setBankImportOpen(false);}}/>}</Presence>
     <Presence present={importOpen && !!importMonth}>{importOpen && importMonth && <ImportWizard airbnbRecipientSupported={snapshot?.airbnbRecipientSchema===1} initialFile={spreadsheetFile} initialListing={importListing} managers={managerRecords} onManageManagers={()=>{setImportOpen(false);navigate('managers');}} month={importMonth} propertyCatalog={snapshot?listingSuggestions(snapshot):[]} onClose={() => setImportOpen(false)} onApply={async (changes,prepare) => { await saveChanges(snapshot!.revision,changes,prepare); setImportOpen(false); }} />}</Presence>
     <Presence present={bankReportOpen}>{bankReportOpen&&snapshot&&month&&<BankReport snapshot={snapshot} monthId={month.id} onClose={()=>setBankReportOpen(false)}/>}</Presence>
-    <Presence present={helpOpen}>{helpOpen && <Dialog icon={BookOpen} title="Your Monthly AR Workflow" className="workflow-dialog" onClose={() => setHelpOpen(false)}><WorkflowGuide /></Dialog>}</Presence>
+    <Presence present={helpOpen}>{helpOpen && <Dialog icon={BookOpen} title="Quick Guide" className="workflow-dialog" onClose={() => setHelpOpen(false)}><WorkflowGuide /></Dialog>}</Presence>
     <Presence present={settingsOpen}>{settingsOpen && <Dialog icon={Settings2} title="User Settings" className="settings-dialog" onClose={() => setSettingsOpen(false)}><UserSettings preferences={preferences} managers={allManagers} onSave={updatePreferences} onCancel={() => setSettingsOpen(false)} /></Dialog>}</Presence>
   </div>;
 }
@@ -317,7 +408,6 @@ export default function App({ api, configured }: { api: Api; configured: boolean
 function Metric({ title, value, detail, icon, tone = 'neutral', adornment }: { title: string; value: string; detail: string; icon: ReactNode; tone?: string; adornment?: ReactNode }) {
   return <article className={`metric-card ${tone}`}><div className="metric-header"><span>{title}</span><span className="metric-icon">{icon}</span></div><div className="metric-value">{value}{adornment}</div><div className="metric-detail">{detail}</div></article>;
 }
-function SystemBadge({ payment }: { payment: Payment }) { const status = systemStatus(payment); return <span className={`system-badge ${status.toLowerCase()}`}>{status === 'Matched' ? <Check size={12} /> : status === 'Mismatch' ? <X size={12} /> : <Clock3 size={12} />}{status}</span>; }
 
 export function Dialog({ icon: Icon=HousePlus, title, onClose, children, className = '', busy = false, subtitle }: { icon?: LucideIcon; title: string; onClose: () => void; children: ReactNode; className?: string; busy?: boolean; subtitle?: string }) {
   const exiting = useExiting();
@@ -352,7 +442,8 @@ export function Dialog({ icon: Icon=HousePlus, title, onClose, children, classNa
     }
     if (event.key === 'Escape' && !busy) { event.stopPropagation(); close.current(); }
     if (event.key !== 'Tab') return;
-    const focusable = ref.current?.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]');
+    const controls = ref.current?.querySelectorAll<HTMLElement>('button:enabled, a[href], input:enabled, select:enabled, textarea:enabled, summary, [tabindex="0"]');
+    const focusable = controls && Array.from(controls).filter(control=>control.getClientRects().length>0);
     if (!focusable?.length) { event.preventDefault(); return; }
     const first = focusable[0], last = focusable[focusable.length - 1];
     if (event.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) { event.preventDefault(); last.focus(); }
@@ -368,7 +459,11 @@ export function Dialog({ icon: Icon=HousePlus, title, onClose, children, classNa
   </div></div>;
 }
 
-export function PropertyDrawer({ landlordSupported, property, monthLabel, configured, managers, editingSupported, onClose, onSave }: { landlordSupported:boolean; managers:AccountManager[]; editingSupported:boolean; property: Property; monthLabel: string; configured: boolean; onClose: () => void; onSave: (changes: Change[]) => Promise<void> }) {
+export function PropertyDrawer({ onAddPayment, focusPayment, landlordSupported, property, monthLabel, configured, managers, editingSupported, onClose, onSave }: { onAddPayment?:()=>void; focusPayment?:string; landlordSupported:boolean; managers:AccountManager[]; editingSupported:boolean; property: Property; monthLabel: string; configured: boolean; onClose: () => void; onSave: (changes: Change[]) => Promise<void> }) {
+  const selectedRow = useRef<HTMLDetailsElement>(null);
+  useEffect(()=>{
+    if(focusPayment) selectedRow.current?.scrollIntoView({block:'nearest'});
+  },[focusPayment]);
   const askConfirmation=useConfirmation();
   const [name,setName]=useState(property.name),[assignedManager,setAssignedManager]=useState(property.manager);
   const [total, setTotal] = useState(formatAmount(property.totalCents));
@@ -398,7 +493,7 @@ export function PropertyDrawer({ landlordSupported, property, monthLabel, config
       if (amount === null || amount < 0) throw new Error('Enter an expected amount of zero or more.');
       const changes: Change[] = [];
       if(!name.trim())throw new Error('Enter a property name.');
-      if(name.trim()!==property.name||assignedManager!==property.manager)changes.push({kind:'updateProperty',propertyId:property.id,name:name.trim(),manager:assignedManager});
+      if((name!==property.name && name.trim()!==property.name)||assignedManager!==property.manager)changes.push({kind:'updateProperty',propertyId:property.id,name:name.trim(),manager:assignedManager});
       if (amount !== property.totalCents) changes.push({ kind: 'setTotal', propertyId: property.id, amountCents: amount });
       if(landlordSupported&&!property.bundleOnly){
         const cents=parseLandlordAmount(landlord);
@@ -409,6 +504,16 @@ export function PropertyDrawer({ landlordSupported, property, monthLabel, config
         if (Object.keys(fields).length) changes.push({ kind: 'updatePayment', paymentId: payment.id, fields });
       }
       if (!changes.length) { onClose(); return; }
+      const reviewed = changes.some(change=>{
+        if(change.kind!=='updatePayment' || !Object.keys(change.fields).some(key=>key!=='verifiedByDaisy')) return false;
+        const original = property.payments.find(payment=>payment.id===change.paymentId);
+        return original && (original.verifiedBySystem || original.verifiedByDaisy);
+      });
+      if (reviewed && !await askConfirmation({
+        title:'Change A Verified Payment?',
+        message:'Edits reset the system check. Clear Verified By Daisy if the payment needs another review.',
+        confirmLabel:'Save Changes'
+      })) return;
       setSaving(true); await onSave(changes);
     } catch (e) { setError(errorText(e)); } finally { setSaving(false); }
   }
@@ -417,19 +522,73 @@ export function PropertyDrawer({ landlordSupported, property, monthLabel, config
     if(!await askConfirmation({title:payment?'Delete Payment?':'Delete Property?',message:'Delete '+description+'? This removes the record from '+(configured?'Google Sheets':'the local preview')+'.'+(dirty?' Unsaved edits will be discarded.':''),confirmLabel:payment?'Delete Payment':'Delete Property',destructive:true}))return;
     setSaving(true);setError('');try{await onSave([payment?{kind:'deletePayment',paymentId:payment.id}:{kind:'deleteProperty',propertyId:property.id}]);}catch(e){setError(errorText(e));}finally{setSaving(false);}
   }
-  return <Dialog icon={Building} title={property.name} subtitle={`${property.manager || 'No manager'} · ${monthLabel}`} className="drawer" onClose={close} busy={saving}><form className="drawer-form" onSubmit={save}><div className="drawer-content">{!editingSupported&&<p className="field-help">Update the Apps Script deployment to enable property editing and record deletion.</p>}<div className="record-property-fields"><label>Property Name<input aria-label="Property name" value={name} onChange={e=>setName(e.target.value)} maxLength={160} disabled={saving||!editingSupported} required/></label><label>Account Manager<ManagerSelect managers={managers} value={assignedManager} currentValue={property.manager} onChange={setAssignedManager} disabled={saving||!editingSupported}/></label></div>{property.bundleOnly?<div className="drawer-summary"><div><span>Report type</span><strong>Bundle matching only</strong></div><div><span>Airbnb payments</span><strong>{money(previewCollected)}</strong></div></div>:<div className="drawer-summary"><label>Expected Amount<input aria-label="Property expected amount" inputMode="decimal" value={total} onChange={event => setTotal(event.target.value)} required disabled={saving} /></label><div><span>Collected</span><strong className="collected-cell">{money(previewCollected)}</strong></div><div><span>Outstanding</span><strong>{money(Math.max(0, difference))}</strong></div>
+  const active = property.payments.filter(hasRecord);
+  const empty = property.payments.filter(payment=>!hasRecord(payment));
+  function paymentEditor(payment: Payment) {
+    const index = property.payments.indexOf(payment);
+    const draft = drafts[payment.id];
+    let preview = payment;
+    let invalid = false;
+    try {
+      const fields = paymentDraftToFields(payment,draft);
+      preview = {...payment,...fields};
+      if(Object.keys(fields).some(key=>key!=='verifiedByDaisy')) preview.verifiedBySystem=false;
+    } catch { invalid=true; }
+    return <details className="receipt-editor" key={payment.id} open={payment.id===focusPayment}
+      ref={payment.id===focusPayment?selectedRow:undefined}>
+      <summary>
+        <ChevronRight size={16}/>
+        <span><strong>{preview.type}</strong><small>{paymentLocation(payment.id,index)}{preview.receivedBy==='owner'?' · Paid To Owner':''}{preview.payoutDate?' · '+preview.payoutDate:''}</small></span>
+        <b>{invalid?'Check Amount':money(preview.amountCents)}</b>
+        <SystemBadge payment={preview}/>
+      </summary>
+      <fieldset disabled={saving} aria-label={`Payment ${index+1}`}>
+        <div className="payment-field-grid"><label>Payment Source<select aria-label={`Payment ${index+1} type`} value={draft.type} onChange={e=>update(payment.id,'type',e.target.value)} disabled={!editingSupported||property.bundleOnly||payment.receivedBy==='owner'}><option>Airbnb</option><option>Vrbo</option><option>Owner</option></select></label>{draft.type==='Airbnb'&&<div className="system-field"><span>Payment Recipient</span><strong>{payment.receivedBy==='owner'?'Received By Owner':'Received By Castle'}</strong></div>}<label>Payment Amount<input aria-label={`${payment.type} ${index + 1} payment amount`} inputMode="decimal" placeholder="0.00" value={draft.amount} onChange={event => update(payment.id, 'amount', event.target.value)} /></label><label>Payout Date<input type="date" value={draft.payoutDate} onChange={event => update(payment.id, 'payoutDate', event.target.value)} /></label><label>Full Bundle Amount{draft.type==='Owner'&&draft.bundle&&' (Reference)'}<input inputMode="decimal" placeholder="Not entered" value={draft.bundle} onChange={event => update(payment.id, 'bundle', event.target.value)} /></label><label>Bank Details<input type="text" aria-label={`Payment ${index+1} bank details`} value={draft.bankDetails??''} placeholder="e.g. Checking 5864" onChange={e=>update(payment.id,'bankDetails',e.target.value)}/></label><label>Bank Amount<input inputMode="decimal" placeholder="Not entered" value={draft.bank} onChange={event => update(payment.id, 'bank', event.target.value)} /></label><label>Bank Date<input type="date" value={draft.bankDate} onChange={event => update(payment.id, 'bankDate', event.target.value)} /></label><div className="system-field"><span>System Verification</span><SystemBadge payment={preview} /></div></div><div className="payment-card-footer"><label className="verification-checkbox"><input type="checkbox" checked={draft.verifiedByDaisy} onChange={event => update(payment.id, 'verifiedByDaisy', event.target.checked)} /><span>Verified By Daisy</span><ShieldCheck size={15} /></label><button type="button" className="button danger compact payment-delete" onClick={()=>void remove(payment)} disabled={saving||!editingSupported}><Trash2 size={15}/>Delete Payment</button></div>
+      </fieldset>
+    </details>;
+  }
+  return <Dialog icon={Building} title={property.name} subtitle={`${property.manager || 'No manager'} · ${monthLabel}`} className="drawer" onClose={close} busy={saving}>
+    <form className="drawer-form" onSubmit={save}>
+      <div className="drawer-content">
+        {!property.bundleOnly && <p className="expected-caption">Expected Amount matches “Owner Payable” in the sheet.</p>}
+        {property.bundleOnly?<div className="drawer-summary"><div><span>Report Type</span><strong>Bundle Matching Only</strong></div><div><span>Airbnb Payments</span><strong>{money(previewCollected)}</strong></div></div>:<div className="drawer-summary"><label>Expected Amount<input aria-label="Property expected amount" inputMode="decimal" value={total} onChange={event => setTotal(event.target.value)} required disabled={saving} /></label><div><span>Collected</span><strong className="collected-cell">{money(previewCollected)}</strong></div><div><span>Outstanding</span><strong>{money(Math.max(0, difference))}</strong></div>
     {airbnbReturned > 0 && <div className="drawer-return" aria-live="polite">
       <div><span>Returned To Landlord</span><strong>{money(airbnbReturned)}</strong></div>
       <div><span>Kept By Castle</span><strong>{money(retained)}</strong></div>
     </div>}
     {difference < 0 && <div className="drawer-credit"><span>Overpaid</span><strong className="credit-value">{money(-difference)}</strong></div>}
     {landlordSupported&&<LandlordAmountField value={landlord} onChange={setLandlord} disabled={saving} returned={airbnbReturned}/>}
-  </div>}<div className="drawer-section-heading"><h3>Payment Details</h3><span>{property.payments.length} payment rows</span></div><p className="field-help">Leave an amount blank to clear it. Enter 0 to record a zero payment.</p><div className="payment-cards">{property.payments.map((payment, index) => {
-    const draft = drafts[payment.id];
-    let preview = payment;
-    try { preview = { ...payment, ...paymentDraftToFields(payment,draft) }; if(Object.keys(paymentDraftToFields(payment,draft)).some(key=>key!=='verifiedByDaisy'))preview.verifiedBySystem=false; } catch { /* Invalid input is explained when saving. */ }
-    return <fieldset className="payment-card" key={payment.id} disabled={saving}><legend><span className={`channel-icon ${payment.type.toLowerCase()}`}>{payment.type === 'Airbnb' ? 'A' : payment.type === 'Vrbo' ? 'V' : <Building2 size={14} />}</span>{payment.type}{payment.type === 'Airbnb' && <span className="payment-sequence">Payment {index + 1}</span>}</legend><div className="payment-field-grid"><label>Payment Type<select aria-label={`Payment ${index+1} type`} value={draft.type} onChange={e=>update(payment.id,'type',e.target.value)} disabled={!editingSupported||property.bundleOnly||payment.receivedBy==='owner'}><option>Airbnb</option><option>Vrbo</option><option>Owner</option></select></label>{payment.type==='Airbnb'&&<div className="system-field"><span>Payment Recipient</span><strong>{payment.receivedBy==='owner'?'Received By Owner':'Received By Castle'}</strong></div>}<label>Payment Amount<input aria-label={`${payment.type} ${index + 1} payment amount`} inputMode="decimal" placeholder="0.00" value={draft.amount} onChange={event => update(payment.id, 'amount', event.target.value)} /></label><label>Payout Date<input type="date" value={draft.payoutDate} onChange={event => update(payment.id, 'payoutDate', event.target.value)} /></label><label>Bundle Amount{draft.type==='Owner'&&draft.bundle&&' (Reference)'}<input inputMode="decimal" placeholder="Not entered" value={draft.bundle} onChange={event => update(payment.id, 'bundle', event.target.value)} /></label><label>Bank Details<input type="text" aria-label={`Payment ${index+1} bank details`} value={draft.bankDetails??''} placeholder="e.g. Checking 5864" onChange={e=>update(payment.id,'bankDetails',e.target.value)}/></label><label>Bank Amount<input inputMode="decimal" placeholder="Not entered" value={draft.bank} onChange={event => update(payment.id, 'bank', event.target.value)} /></label><label>Bank Date<input type="date" value={draft.bankDate} onChange={event => update(payment.id, 'bankDate', event.target.value)} /></label><div className="system-field"><span>System Verification</span><SystemBadge payment={preview} /></div></div><div className="payment-card-footer"><label className="verification-checkbox"><input type="checkbox" checked={draft.verifiedByDaisy} onChange={event => update(payment.id, 'verifiedByDaisy', event.target.checked)} /><span>Verified by Daisy</span><ShieldCheck size={15} /></label><button type="button" className="button danger compact payment-delete" onClick={()=>void remove(payment)} disabled={saving||!editingSupported}><Trash2 size={15}/>Delete Payment</button></div></fieldset>;
-  })}</div><div className="drawer-info"><ShieldCheck size={18} /><p>System verification reflects bank matching. Editing payment evidence clears prior verification. Daisy’s verification records a separate manual review.</p></div></div><div className="drawer-footer">{error && <div className="form-error" role="alert">{error}</div>}<div className="drawer-footer-actions"><button type="button" className="button danger compact" onClick={()=>void remove()} disabled={saving||!editingSupported}><Trash2 size={15}/>Delete Property</button><span>{configured ? 'Saved to your shared Google Sheet' : 'Temporary preview · resets on reload'}</span><button type="button" className="button secondary" onClick={close} disabled={saving}>Cancel</button><button type="submit" className="button primary" disabled={saving || !dirty}>{saving ? <Loader2 size={16} className="spin" /> : <Check size={16} />}{saving ? 'Saving…' : "Save Changes"}</button></div></div></form></Dialog>;
+  </div>}
+        <details className="edit-assignment">
+          <summary><ChevronRight size={16}/>Property Name And Manager</summary>
+          {!editingSupported && <p className="field-help">This connection does not support changing the property name or manager.</p>}
+          <div className="record-property-fields"><label>Property Name<input aria-label="Property name" value={name} onChange={e=>setName(e.target.value)} maxLength={160} disabled={saving||!editingSupported} required/></label><label>Account Manager<ManagerSelect managers={managers} value={assignedManager} currentValue={property.manager} onChange={setAssignedManager} disabled={saving||!editingSupported}/></label></div>
+        </details>
+        <div className="drawer-section-heading">
+          <h3>Payments ({active.length})</h3>
+          {!property.bundleOnly && onAddPayment && <button type="button" className="button secondary compact" onClick={onAddPayment} disabled={dirty||saving}><Plus size={16}/>Add Payment</button>}
+        </div>
+        {dirty && onAddPayment && !property.bundleOnly && <p className="field-help">Save or discard edits before adding a payment.</p>}
+        <div className="payment-cards">{active.map(paymentEditor)}</div>
+        {empty.length>0 && <details className="edit-assignment unused-rows">
+          <summary><ChevronRight size={16}/>Unused Payment Rows ({empty.length})</summary>
+          <div className="payment-cards">{empty.map(paymentEditor)}</div>
+        </details>}
+        {!!property.payments.length && <div className="drawer-info"><ShieldCheck size={18}/><p>A blank amount removes the value. Enter 0 for a confirmed zero.</p></div>}
+      </div>
+      <div className="drawer-footer">
+        {error && <div className="form-error" role="alert">{error}</div>}
+        <div className="drawer-footer-actions">
+          <button type="button" className="button danger compact" onClick={()=>void remove()} disabled={saving||!editingSupported}><Trash2 size={15}/>Delete Property</button>
+          <span>{dirty?'Unsaved Changes':configured?'Shared Record':'Temporary Preview'}</span>
+          <button type="button" className="button secondary" onClick={close} disabled={saving}>Cancel</button>
+          <button type="submit" className="button primary" disabled={saving || !dirty}>
+            {saving ? <Loader2 size={16} className="spin"/> : <Check size={16}/>}{saving?'Saving…':'Save Changes'}
+          </button>
+        </div>
+      </div>
+    </form>
+  </Dialog>;
 }
 
 export function AddProperty({ landlordSupported=false, propertyCatalog, month, managers, onManageManagers, onClose, onSave }: { landlordSupported?:boolean; propertyCatalog:{name:string;manager:string}[]; managers: AccountManager[]; onManageManagers:()=>void; month: Month; onClose: () => void; onSave: (changes: Change[]) => Promise<void> }) {
@@ -447,5 +606,5 @@ export function AddProperty({ landlordSupported=false, propertyCatalog, month, m
       setSaving(true); await onSave([{ kind: 'addProperty', monthId: month.id, name: name.trim(), manager: manager.trim(), totalCents: total, ...(payToLandlordCents?{payToLandlordCents}:{}) }]);
     } catch (e) { setError(errorText(e)); } finally { setSaving(false); }
   }
-  return <Dialog className="add-property-dialog" title="Add Property" subtitle={`Create a record for ${month.label}`} onClose={onClose} busy={saving}><form onSubmit={submit} className="add-form"><label>Property Name<input value={name} list="existing-property-names" onChange={event => {const value=event.target.value;setName(value);const key=(name:string)=>name.trim().replace(/\s+/g,' ').toLowerCase();const previous=propertyCatalog.find(p=>key(p.name)===key(name));const existing=propertyCatalog.find(p=>key(p.name)===key(value));if(existing)setManager(existing.manager);else if(previous)setManager('');}} placeholder="e.g. Castle Beach House" maxLength={120} required disabled={saving} /></label><label>Account Manager<datalist id="existing-property-names">{propertyCatalog.map(p=><option key={p.name} value={p.name}/>)}</datalist><ManagerSelect managers={managers} required value={manager} onChange={setManager} disabled={saving}/><small>You can change the saved manager for this month.</small></label><button type="button" className="button quiet compact" disabled={saving} onClick={async()=>{if(!(name||amount||manager||landlord)||await askConfirmation({title:'Leave This Form?',message:'Opening Account Managers will discard this unsaved property form.',confirmLabel:'Discard And Continue',destructive:true}))onManageManagers();}}>Manage Account Managers</button><label>Outstanding Balance<input inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} placeholder="0.00" required disabled={saving} /></label><p className="field-help">Enter the amount owed to Castle. Airbnb payouts sent directly to the owner won’t reduce this balance.</p>{landlordSupported&&<LandlordAmountField value={landlord} onChange={setLandlord} disabled={saving}/>}{error && <div className="form-error" role="alert">{error}</div>}<div className="form-actions"><button type="button" className="button secondary" onClick={onClose} disabled={saving}>Cancel</button><button type="submit" className="button primary" disabled={saving}>{saving ? <Loader2 size={16} className="spin" /> : <Plus size={16} />}{saving ? 'Adding…' : "Add Property"}</button></div></form></Dialog>;
+  return <Dialog className="add-property-dialog" title="Add Property" subtitle={month.label} onClose={onClose} busy={saving}><form onSubmit={submit} className="add-form"><label>Property Name<input value={name} list="existing-property-names" onChange={event => {const value=event.target.value;setName(value);const key=(name:string)=>name.trim().replace(/\s+/g,' ').toLowerCase();const previous=propertyCatalog.find(p=>key(p.name)===key(name));const existing=propertyCatalog.find(p=>key(p.name)===key(value));if(existing)setManager(existing.manager);else if(previous)setManager('');}} placeholder="e.g. Castle Beach House" maxLength={120} required disabled={saving} /></label><label>Account Manager<datalist id="existing-property-names">{propertyCatalog.map(p=><option key={p.name} value={p.name}/>)}</datalist><ManagerSelect managers={managers} required value={manager} onChange={setManager} disabled={saving}/></label><button type="button" className="button quiet compact" disabled={saving} onClick={async()=>{if(!(name||amount||manager||landlord)||await askConfirmation({title:'Leave This Form?',message:'Opening Account Managers will discard this unsaved property form.',confirmLabel:'Discard And Continue',destructive:true}))onManageManagers();}}>Manage Account Managers</button><label>Outstanding Balance<input inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} placeholder="0.00" required disabled={saving} /></label><p className="field-help">Direct Airbnb payouts to owners leave this balance unchanged.</p>{landlordSupported&&<LandlordAmountField value={landlord} onChange={setLandlord} disabled={saving}/>}{error && <div className="form-error" role="alert">{error}</div>}<div className="form-actions"><button type="button" className="button secondary" onClick={onClose} disabled={saving}>Cancel</button><button type="submit" className="button primary" disabled={saving}>{saving ? <Loader2 size={16} className="spin" /> : <Plus size={16} />}{saving ? 'Adding…' : "Add Property"}</button></div></form></Dialog>;
 }

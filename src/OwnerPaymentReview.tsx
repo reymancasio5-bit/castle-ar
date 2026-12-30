@@ -1,11 +1,14 @@
 import {useId,useState} from 'react';
-import {Pencil,Plus,Trash2} from 'lucide-react';
+import {CheckCircle2,Pencil,Plus,Trash2} from 'lucide-react';
 import {parseOwnerAmount,priorPeriodLabel,type PriorPeriodDraft} from './owners';
+import type {OwnerSuggestion,StatementProperty} from './statement-target';
+import {paymentLocation} from './ledger';
 import type {BankDeposit} from './bank-statement';
 import type {Property, PropertyOwner} from './types';
 import {balance, money, netBalance, overpaid} from './domain';
+import {reviewSearch} from './bank-review-search';
 import './property-owners.css';
-export type OwnerReviewRow={deposit:BankDeposit;owner?:PropertyOwner;properties:(Property & {monthId?:string;monthLabel?:string})[];allocations:{propertyId:string;amountCents:number}[];status:string;duplicate:boolean;remainingCents?:number;previouslyAllocatedCents?:number;existingTransferId?:string};
+export type OwnerReviewRow={deposit:BankDeposit;target?:StatementProperty;suggestion?:OwnerSuggestion;recordedPaymentId?:string;owner?:PropertyOwner;properties:(Property & {monthId?:string;monthLabel?:string})[];allocations:{propertyId:string;amountCents:number}[];status:string;duplicate:boolean;remainingCents?:number;previouslyAllocatedCents?:number;existingTransferId?:string};
 export function allocationDraft(row:OwnerReviewRow):Record<string,string>{return Object.fromEntries(row.allocations.map(a=>[a.propertyId,(a.amountCents/100).toFixed(2)]));}
 export function parseAllocations(values:Record<string,string>){
  return Object.entries(values)
@@ -38,7 +41,7 @@ function PriorPeriodPayments({drafts,firstMonth,propertyNames,onChange}:{
   onChange([...drafts,{propertyName:propertyNames.length===1?propertyNames[0]:'',priorPeriod:'',amount:''}]);
  }
  return <div className="owner-prior-periods">
-  <p className="owner-help">For charges before {priorPeriodLabel(firstMonth)}, enter each property and month separately. These payments appear in owner history and leave monthly balances unchanged.</p>
+  {!!drafts.length&&<p className="owner-help">Before {priorPeriodLabel(firstMonth)}, payments appear only in owner history. Monthly balances stay unchanged.</p>}
   {drafts.map((entry,index)=><div className="owner-prior-entry" key={index} role="group" aria-label={`Prior Period Payment ${index+1}`}>
    <label>Property
     <select required aria-label={`Prior Period Property ${index+1}`} value={entry.propertyName} onChange={e=>update(index,{propertyName:e.target.value})}>
@@ -67,21 +70,24 @@ interface OwnerPaymentReviewProps {
  disabled:boolean;
  error?:string;
  balancePreview?:Record<string,number>|null;
+ openBalances?:Record<string,number>;
  transactionNote?:string;
  onChange:(values:Record<string,string>)=>void;
  onSkip:(skip:boolean)=>void;
  onEditDeposit?:(edit:{ownerName:string;reference:string})=>void;
  statementNames?:string[];
  referenceEditable?:boolean;
+ nameEditable?:boolean;
  priorPeriods?:PriorPeriodDraft[];
  onPriorPeriodsChange?:(values:PriorPeriodDraft[])=>void;
  firstMonth?:string;
 }
 export default function OwnerPaymentReview({
- row,values,skipped,disabled,error,balancePreview,transactionNote,onChange,onSkip,onEditDeposit,
- statementNames=[],referenceEditable=false,priorPeriods=[],onPriorPeriodsChange,firstMonth,
+ row,values,skipped,disabled,error,balancePreview,openBalances,transactionNote,onChange,onSkip,onEditDeposit,
+ statementNames=[],referenceEditable=false,nameEditable=true,priorPeriods=[],onPriorPeriodsChange,firstMonth,
 }:OwnerPaymentReviewProps){
  const [editing,setEditing]=useState(false);
+ const [query,setQuery]=useState('');
  const nameListId=useId();
  let total:number|null=null;
  try {
@@ -93,31 +99,92 @@ export default function OwnerPaymentReview({
  const canApplyPrior=onPriorPeriodsChange&&firstMonth&&firstMonth>'1900-01'&&propertyNames.length>0;
  const canAllocate=!!row.owner&&!!row.deposit.reference&&!row.duplicate&&(row.properties.length>0||propertyNames.length>0);
  const available=row.remainingCents??row.deposit.amountCents,previouslyApplied=row.previouslyAllocatedCents??0;
+ const unallocated=total===null?null:available-total;
+ const assignedToTarget=!!row.target && !!values[row.target.id]?.trim() && !!transactionNote && !skipped && !error;
+ const simpleMatch=assignedToTarget && unallocated===0 && !priorPeriods.length &&
+  Object.values(values).filter(value=>value.trim()).length===1;
+ const compact=simpleMatch && !editing;
+ const matches=reviewSearch(query);
+ const visibleProperties=row.properties.filter(property=>values[property.id]?.trim()||
+  matches(property.name,property.monthLabel,money(balance(property))));
  return <section className="owner-payment-review">
-  <header><div><h4>{row.owner?.name??row.deposit.ownerName??'Unknown owner'}</h4><small>{row.deposit.source} · Checking {row.deposit.account} · {row.deposit.date}</small><small>Reference: {row.deposit.reference||'Not readable'}{row.owner&&!row.owner.active?' · Inactive owner':''}</small></div><strong title="Original statement amount — cannot be edited">{row.deposit.currency??'Unconfirmed Currency'} {money(row.deposit.amountCents)}</strong></header>
-  <p className="owner-help">{skipped?`Skipped · ${row.status}`:transactionNote?'Ready To Apply':row.status}</p>{row.deposit.sourceDescription&&<details className="owner-original-evidence"><summary>Original Statement Text</summary><p>{row.deposit.sourceDescription}</p></details>}
-  {row.deposit.description&&<p className="owner-help"><strong>Statement Memo: </strong>{row.deposit.description}</p>}
-  {row.deposit.propertyReference&&<p className="owner-help"><strong>Property Reference: </strong>{row.deposit.propertyReference}
+  <header><div>
+   <h4>{row.deposit.statementTarget&&row.deposit.ownerName||row.owner?.name||row.deposit.ownerName||'Unknown Owner'}</h4>
+   <small>{row.deposit.date} · Account Ending {row.deposit.account} · Reference: {row.deposit.reference||'Not readable'}{row.owner&&!row.owner.active?' · Inactive owner':''}</small>
+  </div><strong title="Original statement amount — cannot be edited">{row.deposit.currency??'Unconfirmed Currency'} {money(row.deposit.amountCents)}</strong></header>
+  {row.recordedPaymentId && row.target ? <div className="owner-target-match recorded">
+   <strong><CheckCircle2 size={16}/>Already Recorded</strong>
+   <p>{row.target.name} · {row.target.monthLabel} · {paymentLocation(row.recordedPaymentId,row.target.payments.findIndex(p=>p.id===row.recordedPaymentId))}</p>
+   <p>Zero balance. This import won’t add or verify a payment.</p>
+  </div> : row.deposit.statementTarget ? <div className="owner-target-match" data-review={skipped||!!error}>
+   <strong>{!skipped&&transactionNote && <CheckCircle2 size={16}/>}
+    {row.duplicate?row.status:skipped&&row.allocations.length?'Skipped':transactionNote&&!skipped?
+     (assignedToTarget?'Matched By Property And Month':'Ready To Apply'):row.status}
+   </strong>
+   <p>{row.target?.name||row.deposit.statementTarget.property||'Property Missing'} · {row.target?.monthLabel||row.deposit.statementTarget.month||'Reporting Month Missing'}</p>
+   {compact && row.target && <p className="owner-target-balance">
+    <span>Apply Now <b>{money(total)}</b></span>
+    <span>After Import <b>{remainingBalance(row.target,values[row.target.id],balancePreview)}</b></span>
+   </p>}
+   {row.owner&&!row.suggestion&&assignedToTarget&&row.owner.name!==row.deposit.ownerName&&<p>Owner · {row.owner.name}</p>}
+   {row.suggestion&&!skipped&&<p>{row.suggestion.create?'Proposed New Owner':'Proposed Owner Link'}{row.suggestion.profile.name!==row.deposit.ownerName&&<> · {row.suggestion.profile.name}</>}</p>}
+  </div> : <p className="owner-help">{skipped?`Skipped · ${row.status}`:transactionNote?'Ready To Apply':row.status}</p>}
+  <details className="bank-memo">
+   <summary>Statement Details{row.deposit.sourceRow?' · Row '+row.deposit.sourceRow:''}</summary>
+   <p>{row.deposit.source}{row.deposit.sheet&&' / '+row.deposit.sheet}</p>
+   {row.deposit.description&&<p><strong>Statement Memo: </strong>{row.deposit.description}</p>}
+   {row.deposit.sourceDescription&&row.deposit.sourceDescription!==row.deposit.description&&
+    <p><strong>Original Statement Text</strong> · {row.deposit.sourceDescription}</p>}
+  </details>
+  {row.deposit.propertyReference&&!row.deposit.statementTarget&&<p className="owner-help"><strong>Property Reference: </strong>{row.deposit.propertyReference}
   {row.deposit.serviceMonth&&<> · Reporting Month: {row.deposit.serviceMonth}</>}</p>}
-  {editing&&!skipped&&!row.duplicate&&onEditDeposit&&<div className="owner-deposit-edit"><label>Statement Name<input disabled={disabled} list={nameListId} value={row.deposit.ownerName??""} onChange={e=>onEditDeposit({ownerName:e.target.value,reference:row.deposit.reference})}/><datalist id={nameListId}>{statementNames.map(name=><option key={name} value={name}/>)}</datalist></label><label>Transaction Reference<input disabled={disabled} readOnly={!referenceEditable} value={row.deposit.reference} onChange={e=>onEditDeposit({ownerName:row.deposit.ownerName??"",reference:e.target.value})}/></label><small>Use the authentic bank reference; request more complete bank details if it is missing. The received amount is fixed. You may apply part now and keep the remainder for other months.</small></div>}
-  {canAllocate&&!skipped&&<fieldset disabled={disabled||skipped}>
-   {row.properties.length>0&&<p className="owner-help"><strong>Bundle Amount</strong> shows {money(row.deposit.amountCents)} for reference on each selected property. Monthly allocations reduce the property balance for the month shown. Any excess stays with the property as a credit. Leave unused months blank.</p>}
-   {row.properties.map(property=><div className="owner-allocation" key={property.id}>
-    <label htmlFor={`owner-allocation-${row.deposit.reference}-${property.id}`}>{property.name}{property.monthLabel&&<small>{property.monthLabel}</small>}<CurrentBalance property={property}/></label>
-    <input id={`owner-allocation-${row.deposit.reference}-${property.id}`} aria-label={`Allocate to ${property.name}${property.monthLabel?` - ${property.monthLabel}`:''}`} inputMode="decimal" placeholder="0.00" value={values[property.id]??''} onChange={e=>onChange({...values,[property.id]:e.target.value})}/>
-    <small className="owner-allocation-result">After Import: {remainingBalance(property,values[property.id],balancePreview)}</small>
-   </div>)}
-   {canApplyPrior&&<PriorPeriodPayments drafts={priorPeriods} onChange={onPriorPeriodsChange} firstMonth={firstMonth} propertyNames={propertyNames}/>}
-   {!onPriorPeriodsChange&&<p className="owner-help owner-prior-unavailable">Update the backend to record prior period payments.</p>}
-   <div className="owner-split-total" aria-live="polite">
+  {editing&&!skipped&&!row.duplicate&&onEditDeposit&&(nameEditable||referenceEditable)&&<div className="owner-deposit-edit">
+   <label>Statement Name
+    <input disabled={disabled} readOnly={!nameEditable} list={nameListId} placeholder="Search saved statement names" value={row.deposit.ownerName??""}
+     onChange={e=>{setQuery('');onEditDeposit({ownerName:e.target.value,reference:row.deposit.reference});}}/>
+    <datalist id={nameListId}>{statementNames.map(name=><option key={name} value={name}/>)}</datalist>
+   </label>
+   <label>Transaction Reference
+    <input disabled={disabled} readOnly={!referenceEditable} value={row.deposit.reference}
+     onChange={e=>onEditDeposit({ownerName:row.deposit.ownerName??"",reference:e.target.value})}/>
+   </label>
+   <small>{referenceEditable?'Use the bank reference or skip this deposit. ':''}{row.deposit.statementTarget?'Edits refresh the match.':'Edits clear the amounts below.'}</small>
+  </div>}
+  {canAllocate&&!skipped&&!row.recordedPaymentId&&!compact&&<fieldset disabled={disabled||skipped}>
+   <div className="owner-split-total" aria-live="polite" data-over={unallocated!==null&&unallocated<0}>
     <span>Received: {money(row.deposit.amountCents)}</span>
     {previouslyApplied>0&&<span>Previously Applied: {money(previouslyApplied)}</span>}
     <span>Apply Now: {money(total)}</span>
-    <strong>Unallocated: {money(total===null?null:available-total)}</strong>
+    <strong>{unallocated!==null&&unallocated<0?'Over By: '+money(-unallocated):'Unallocated: '+money(unallocated)}</strong>
    </div>
+   {row.properties.length>0&&<p className="owner-help"><strong>Bundle Amount</strong> {money(row.deposit.amountCents)} is for reference. Excess payments become property credits.</p>}
+   {row.properties.length>4&&<label className="bank-match-select">Find A Property Or Month
+    <input type="search" value={query} placeholder="Property, month or outstanding amount" onChange={e=>setQuery(e.target.value)}/>
+    {query&&<small>Rows with amounts stay visible.</small>}
+   </label>}
+   {!visibleProperties.length&&query&&<p className="owner-help">No properties match this search.</p>}
+   {visibleProperties.map(property=>{
+    const value=values[property.id]??'';
+    const due=openBalances?.[property.id]??balancePreview?.[property.id]??balance(property);
+    const amount=Math.min(unallocated??0,due);
+    const label=property.name+(property.monthLabel?' - '+property.monthLabel:'');
+    const id=`${nameListId}-allocation-${property.id}`;
+    const setAmount=(next:string)=>onChange({...values,[property.id]:next});
+    return <div className="owner-allocation" key={property.id} data-applied={!!value.trim()}>
+     <label htmlFor={id}><strong>{property.name}</strong>{property.monthLabel&&<span> · {property.monthLabel}</span>}<CurrentBalance property={property}/></label>
+     <small className="owner-allocation-result">After Import: {remainingBalance(property,value,balancePreview)}</small>
+     <div className="owner-amount-controls">
+      {value.trim()?<button type="button" aria-label={`Clear Amount For ${label}`} onClick={()=>setAmount('')}>Clear</button>
+       :amount>0&&<button type="button" aria-label={`Fill ${money(amount)} For ${label}`} onClick={()=>setAmount((amount/100).toFixed(2))}>Fill {money(amount)}</button>}
+      <input id={id} aria-label={`Allocate to ${label}`} inputMode="decimal" placeholder="0.00" value={value} onChange={e=>setAmount(e.target.value)}/>
+     </div>
+    </div>;
+   })}
+   {canApplyPrior&&<PriorPeriodPayments drafts={priorPeriods} onChange={onPriorPeriodsChange} firstMonth={firstMonth} propertyNames={propertyNames}/>}
+   {!onPriorPeriodsChange&&!row.suggestion&&<p className="owner-help owner-prior-unavailable">Update the backend to record prior period payments.</p>}
   </fieldset>}
-  {transactionNote&&!skipped&&<div className="owner-transaction-note"><strong>Transaction Note</strong><p>{transactionNote}</p></div>}
+  {transactionNote&&!skipped&&!compact&&<details className="bank-memo"><summary>Transaction Note</summary><p>{transactionNote}</p></details>}
   {error&&!skipped&&!row.duplicate&&<p className="import-warning" role="status">{error}</p>}
-  {!row.duplicate&&<footer className="owner-review-actions"><label className="owner-skip"><input type="checkbox" checked={skipped} disabled={disabled} onChange={e=>{onSkip(e.target.checked);if(!e.target.checked)setEditing(true);}}/>Skip this deposit for now</label><button type="button" className="button secondary compact" disabled={disabled} onClick={()=>{setEditing(true);onSkip(false);}}><Pencil size={15} aria-hidden="true"/>Edit</button></footer>}
+  {!row.duplicate&&!row.recordedPaymentId&&<footer className="owner-review-actions"><label className="owner-skip"><input type="checkbox" checked={skipped} disabled={disabled} onChange={e=>{onSkip(e.target.checked);if(!e.target.checked)setEditing(true);}}/>Skip this deposit</label><button type="button" className="button secondary compact" disabled={disabled} onClick={()=>{setEditing(!(editing&&simpleMatch));onSkip(false);}}>{editing&&simpleMatch?'Done':<><Pencil size={15} aria-hidden="true"/>Edit</>}</button></footer>}
  </section>;
 }

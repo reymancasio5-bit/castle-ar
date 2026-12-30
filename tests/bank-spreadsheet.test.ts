@@ -14,6 +14,74 @@ const row = (description = 'AIRBNB PAYMENTS 000000123450007', amount: unknown = 
 const ownerRow = (description = 'Example Owner CAU5bcDE', amount = 143.69) => ['Chequing','01234-0097524',46332,'','e-Transfer - Autodeposit',description,amount];
 const sheet = (...rows: unknown[][]): ImportSheet => ({name:'Transactions',rows:[headers,...rows].map(r=>r.map(value=>({value})))});
 
+const enrichedSheet=(fields:string[],...entries:unknown[][]):ImportSheet=>({
+ name:'Checking',
+ rows:[
+  ['Account Number: 5864'],
+  ['Transaction Date','Description 1','Description 2','CAD$','Reference',...fields],
+  ...entries.map((entry,i)=>['2026-12-30','e-Transfer - Autodeposit','EXAMPLE SENDER',3401.11,'EXAMPLE123'+i,...entry]),
+ ].map(row=>row.map(value=>({value}))),
+});
+
+test('RBC e-transfer imports retain property, reporting month, sender and reference independently of the deposit date',()=>{
+ const data=enrichedSheet([' Property ','Reporting Month','Source Type'],[' 65 Example Blvd - unit 4010 ',' October 2026 ','Deposit notification']);
+ const mapping=detectBankColumns(data);
+ assert.equal(mapping.property,5);
+ assert.equal(mapping.reportingMonth,6);
+ const result=parseBankSpreadsheet([data],'matched.csv',{mapping});
+ assert.deepEqual(result.deposits,[{
+  source:'matched.csv',sheet:'Checking',sourceRow:3,kind:'owner',date:'2026-12-30',account:'5864',accountIdentity:'5864',currency:'CAD',
+  ownerName:'EXAMPLE SENDER',reference:'EXAMPLE1230',description:'e-Transfer - Autodeposit EXAMPLE SENDER',amountCents:340111,
+  propertyReference:'65 Example Blvd - unit 4010',serviceMonth:'2026-10',
+  statementTarget:{property:'65 Example Blvd - unit 4010',month:'October 2026'},
+ }]);
+ const {property,reportingMonth,...oldMapping}=mapping;
+ assert.deepEqual(parseBankSpreadsheet([data],'matched.csv',{mapping:oldMapping}),result);
+ assert.throws(()=>validateBankColumnMapping(data,{...mapping,property:7}),/cannot change/);
+});
+
+test('service periods accept proven date values and month labels without guessing a year',()=>{
+ const labels=['Oct, 2026','2026-10','10/2026','2026-10-04',new Date('2026-10-01T00:00Z'),46300];
+ const data=enrichedSheet(['Service Month','Property Name'],...labels.map(month=>[month,'Lake Home']));
+ data.rows[6][5].formatted='Oct 2026';
+ const result=parseBankSpreadsheet([data],'matched.xlsx');
+ assert.deepEqual(result.deposits.map(d=>d.serviceMonth),labels.map(()=>'2026-10'));
+ assert.equal(result.deposits[4].statementTarget?.month,'Oct 2026');
+ assert.equal(result.deposits[5].propertyReference,'Lake Home');
+});
+
+test('missing, ambiguous or unsafe instructions keep the deposit visible but withhold automated targets',()=>{
+ const invalid=enrichedSheet(['Property','Reporting Month'],['','2026-10'],['Home','October'],['Home','2026-13'],['Home','2026-11'],['Home','Oct 2026'],['Home','2026-10-32']);
+ invalid.rows[5][5].formula='A1';
+ invalid.rows[6][6].error='error';
+ const duplicate=enrichedSheet(['Property','Reporting Month','Reporting Month'],['Home','2026-10','2026-11']);
+ const sheets=[invalid,duplicate,enrichedSheet(['Property'],['Home']),enrichedSheet(['Reporting Month'],['2026-10'])];
+ const {deposits,excluded}=parseBankSpreadsheet(sheets,'matched.xlsx');
+ assert.equal(deposits.length,9);
+ assert.equal(excluded.length,0);
+ for(const row of deposits){
+  assert.ok(row.statementTarget?.issue);
+  assert.equal(row.propertyReference,undefined);
+  assert.equal(row.serviceMonth,undefined);
+ }
+ assert.match(deposits[6].statementTarget!.issue!,/More than one/);
+});
+
+test('structured RBC fields do not override platform references or existing Zelle memos',()=>{
+ const data=enrichedSheet(['Property','Reporting Month'],['Bad Target','2026-10'],['Bad Target','2026-10']);
+ data.rows[2][1].value='AIRBNB PAYMENTS 000000123450007';
+ data.rows[2][2].value='';
+ data.rows[2][4].value='000000123450007';
+ data.rows[3][1].value='ZELLE FROM EXAMPLE ON 12/30 REF # EXAMPLE1231 12 Pine Street November 2026';
+ data.rows[3][2].value='';
+ const result=parseBankSpreadsheet([data],'matched.csv');
+ assert.equal(result.deposits[0].platform,'Airbnb');
+ assert.equal(result.deposits[0].statementTarget,undefined);
+ assert.equal(result.deposits[1].statementTarget,undefined);
+ assert.equal(result.deposits[1].serviceMonth,'2026-11');
+ assert.equal(result.deposits[1].propertyReference,'12 Pine Street');
+});
+
 test('extracts CAD credits with per-row accounts, dates, exact cents and leading-zero references', () => {
  const result = parseBankSpreadsheet([sheet(row(), row('AIRBNB PAYMENTS 000000123450008',2289.94,46328,'06543-0095864'))],'bank.xlsx');
  assert.deepEqual(result, {deposits:[
@@ -360,6 +428,17 @@ test('real SheetJS file decoding preserves bank evidence across XLSX, XLS and CS
  const xlsx=context.XLSX, previous=globalThis.window;
  (globalThis as any).window={XLSX:xlsx};
  try {
+  const matchedCsv=new File([[
+   'Account Number: 5864',
+   'Transaction Date,Description 1,Description 2,CAD$,Reference,Property,Reporting Month,Source Type',
+   '2026-12-30,e-Transfer - Autodeposit,EXAMPLE SENDER,3401.11,EXAMPLE1230,65 Example Blvd - unit 4010,October 2026,Deposit notification',
+   '2026-12-30,e-Transfer - Autodeposit,EXAMPLE SENDER,150,EXAMPLE1231,11 Maple Court,"Oct, 2026",Deposit notification',
+  ].join('\r\n')],'payments-matched-RBC-5864-2026-12-30.csv');
+  const matched=parseBankSpreadsheet(await readSpreadsheet(matchedCsv),matchedCsv.name);
+  assert.deepEqual(matched.deposits.map(d=>[d.sourceRow,d.amountCents,d.serviceMonth,d.propertyReference,d.statementTarget?.month]),[
+   [3,340111,'2026-10','65 Example Blvd - unit 4010','October 2026'],
+   [4,15000,'2026-10','11 Maple Court','Oct, 2026'],
+  ]);
   for(const extension of ['xlsx','xls','csv']) {
    const book=xlsx.utils.book_new();
    const worksheet=xlsx.utils.aoa_to_sheet([headers,row(undefined,1070.1400000000001,46328)]);

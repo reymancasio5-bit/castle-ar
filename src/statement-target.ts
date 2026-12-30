@@ -1,0 +1,138 @@
+import type {BankDeposit} from './bank-statement.ts';
+import type {Month,Property,PropertyOwner} from './types.ts';
+import {netBalance} from './domain.ts';
+import {accountDirectory} from './bank-account.ts';
+
+export const ownerKey=(value:string)=>value.trim().replace(/\s+/g,' ').toLowerCase();
+export const ownerBankNames=(value:string)=>value.split(/\r?\n/).map(name=>name.trim()).filter(Boolean);
+
+// Only the location tags used in the monthly property directory can be omitted.
+// Keep building numbers, unit numbers, directions and the entire street name.
+const area = /^(?:tor|mtl|lonq|bro|gat|grg|rhl|usmyr|sur|rmd|mar|nia|bar|mac|ott|van|has|usnash|pic|cham|inn|ptp|bur|wat|mis|nwm|oak|osh|smlm|pen|kit|rlh|aur|stc|ajx) (?=\d)/;
+const streetWords:Record<string,string> = {
+  boulevard:'blvd', street:'st', avenue:'ave', drive:'dr', road:'rd', lane:'ln', court:'ct',
+  apartment:'unit', apt:'unit', suite:'unit', ste:'unit'
+};
+const address = (value:string) => ownerKey(value).normalize('NFKC')
+  .replace(/#/g,' unit ').replace(/[.,]/g,' ').replace(/\s+[-–—]\s+|[-–—](?=\s*(?:unit|apt|suite)\b)/g,' ')
+  .replace(/[a-z]+/g,word=>Object.hasOwn(streetWords,word)?streetWords[word]:word)
+  .replace(/\s+/g,' ').trim();
+const includesName = (names:string[],value:string) => names.some(name=>ownerKey(name)===ownerKey(value));
+
+export type StatementProperty = Property & {monthId:string;monthLabel:string;monthKey:string};
+export type OwnerSuggestion = {profile:PropertyOwner;create:boolean;alias:boolean;assign:boolean};
+export type StatementMatch = {
+  target?:StatementProperty;
+  owner?:PropertyOwner;
+  suggestion?:OwnerSuggestion;
+  recordedPaymentId?:string;
+  issue?:string;
+};
+
+// This path is exclusively for explicit property/month fields. Never infer ownership
+// from a matching dollar amount, a free-text memo, or a similar-sounding sender.
+export function statementMatches(deposits: BankDeposit[], months: Month[], owners: PropertyOwner[]) {
+  const results=new Map<BankDeposit,StatementMatch>();
+  if(!deposits.some(d=>d.kind==='owner' && d.statementTarget))return results;
+  const properties=months.flatMap(m=>m.properties.filter(p=>!p.bundleOnly).map(p=>({
+    ...p,monthId:m.id,monthLabel:m.label,monthKey:m.month,key:address(p.name)
+  })));
+  const accounts=accountDirectory();
+  for(const row of deposits)accounts.observe(row.account,row.accountIdentity,row.currency);
+  const newProfiles=new Map<string,PropertyOwner>();
+  const senderOwners=new Map<string,Set<string>>();
+  const propertyOwners=new Map<string,Set<string>>();
+  const existingCandidates=new Map<string,Set<string>>();
+  function track(map:Map<string,Set<string>>,key:string,value:string){
+    const entries=map.get(key)??new Set<string>();
+    entries.add(value);map.set(key,entries);
+  }
+  for(const deposit of deposits){
+    const fields=deposit.statementTarget;
+    if(!fields||deposit.kind!=='owner')continue;
+    const match:StatementMatch={};
+    results.set(deposit,match);
+    if(fields.issue||!deposit.serviceMonth||!deposit.propertyReference){
+      match.issue=fields.issue||'Check the property and reporting month in the file.';
+      continue;
+    }
+    const period=months.filter(m=>m.month===deposit.serviceMonth);
+    if(period.length!==1){
+      match.issue=period.length?'Several tabs have this reporting month.':'Reporting month is missing from the monthly records.';
+      continue;
+    }
+    const key=address(deposit.propertyReference);
+    const matches=properties.filter(p=>p.monthKey===deposit.serviceMonth && key &&
+      (p.key===key || p.key.replace(area,'')===key || p.key===key.replace(area,'')));
+    if(matches.length!==1){
+      match.issue=matches.length?'Several properties match this address and month. Check the unit.':'Property not found in the specified month. Check the address and unit.';
+      continue;
+    }
+    const target=matches[0];
+    match.target=target;
+    const manual=target.payments.filter(payment=>payment.type==='Owner' && payment.amountCents===deposit.amountCents &&
+      !payment.bankDate && !payment.bankDetails && payment.bankCents===null && payment.bundleCents===null &&
+      !payment.verifiedBySystem && !payment.payoutDate);
+    if(manual.length){
+      if(manual.length===1 && netBalance(target)===0){
+        match.recordedPaymentId=manual[0].id;
+        const key=deposit.reference ? accounts.key(deposit.account,deposit.accountIdentity,deposit.reference) : 'unreferenced-'+results.size;
+        track(existingCandidates,manual[0].id,key);
+      }else match.issue='A manual payment for this amount exists. Review it before adding another payment.';
+      continue;
+    }
+    const sender=deposit.ownerName?.trim().replace(/\s+/g,' ')??'';
+    if(!sender || sender.length>160 || /^[=+@-]/.test(sender) || /^(unknown( owner)?|n\/?a|autodeposit|unidentified)$/i.test(sender)){
+      match.issue='Check the sender name in the statement.';
+      continue;
+    }
+    const senderKey=ownerKey(sender);
+    const byBank=owners.filter(o=>includesName(ownerBankNames(o.bankName),sender));
+    const byName=owners.filter(o=>ownerKey(o.name)===senderKey);
+    const mapped=owners.filter(o=>includesName(o.propertyNames,target.name));
+    const candidates=new Set([...byBank,...byName,...mapped]);
+    if(candidates.size>1){
+      match.issue='The sender or property points to different owner profiles. Review the assignment.';
+      continue;
+    }
+    const existing=byBank[0]??byName[0]??mapped[0];
+    if(existing && !existing.active){match.issue='The mapped owner is inactive. Review the assignment.';continue;}
+    if(!existing && !newProfiles.has(senderKey)){
+      newProfiles.set(senderKey,{id:'bank-'+crypto.randomUUID(),name:sender,bankName:sender,email:'',notes:'',active:true,propertyNames:[]});
+    }
+    const profile=existing??newProfiles.get(senderKey)!;
+    const alias=!!existing && !byBank.length;
+    const assign=!mapped.length;
+    const owner={
+      ...profile,
+      bankName:alias?[profile.bankName,sender].join('\n'):profile.bankName,
+      propertyNames:assign?[...profile.propertyNames,target.name]:profile.propertyNames
+    };
+    match.owner=owner;
+    if(alias||assign)match.suggestion={profile:owner,create:!existing,alias,assign};
+    track(senderOwners,senderKey,owner.id);
+    track(propertyOwners,ownerKey(target.name),owner.id);
+  }
+  for(const [deposit,match] of results){
+    if(match.recordedPaymentId && existingCandidates.get(match.recordedPaymentId)!.size>1){
+      delete match.recordedPaymentId;
+      match.issue='Several deposits match the same manual payment. Check the bank references.';
+    }
+    if(match.target && match.owner && ((senderOwners.get(ownerKey(deposit.ownerName!))?.size??0)>1 ||
+        (propertyOwners.get(ownerKey(match.target.name))?.size??0)>1)){
+      delete match.suggestion;delete match.owner;
+      match.issue='Conflicting owner assignments in this file. Review the statement names.';
+    }
+  }
+  return results;
+}
+
+/** Combine only the suggestions whose deposits are actually included in the import. */
+export function mergeOwnerSuggestion(previous:PropertyOwner|undefined, next:PropertyOwner):PropertyOwner{
+  if(!previous)return next;
+  const bankNames=ownerBankNames(previous.bankName);
+  return {...previous,
+    bankName:[...bankNames,...ownerBankNames(next.bankName).filter(name=>!includesName(bankNames,name))].join('\n'),
+    propertyNames:[...previous.propertyNames,...next.propertyNames.filter(name=>!includesName(previous.propertyNames,name))]
+  };
+}

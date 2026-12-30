@@ -48,7 +48,37 @@ function payoutDate(cell: ImportCell | undefined): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(iso) || iso < '1900-01-01' || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== iso) throw new Error('Payout date must be a valid MM/DD/YYYY or YYYY-MM-DD date.');
   return iso;
 }
-const emptyPayment = (payment: Payment) => payment.amountCents === null && !payment.payoutDate && payment.bundleCents === null && !payment.bankDetails && !payment.bankDate && payment.bankCents === null && !payment.verifiedByDaisy;
+const hasBankEvidence = (payment:Payment) => !!(payment.receivedBy==='owner' || payment.verifiedByDaisy ||
+  payment.verifiedBySystem || payment.bankCents !== null || payment.bankDate || payment.bankDetails);
+export const hasPaymentEvidence = (payment:Payment) => hasBankEvidence(payment) || payment.bundleCents !== null || !!payment.payoutDate;
+const emptyPayment = (payment:Payment) => payment.amountCents===null && !hasPaymentEvidence(payment);
+
+/** Plain files cannot identify a specific receipt. Ignore unused legacy slots. */
+export function paymentTargets(property:Property,type:Payment['type']) {
+  const slots = property.payments.filter(p=>p.type===type);
+  const filled = slots.filter(p=>!emptyPayment(p));
+  return filled.length ? filled : slots.slice(0,1);
+}
+export function propertyColumns(headers:string[]) {
+  const explicit = headers.flatMap((header,index)=>
+    /^(?:(?:property|villa|listing|unit)(?: name| address)?|address)$/.test(header) ? [index] : []);
+  return explicit.length ? explicit : headers.flatMap((header,index)=>header==='name' ? [index] : []);
+}
+
+function singlePropertyColumn(sheet:ImportSheet,options:PropertyImportOptions,headers:string[]) {
+  const recognized = propertyColumns(headers);
+  if (recognized.length>1) throw new Error('Several property columns were found. Choose Match By Property Name and select the correct column.');
+  const column = recognized[0] ?? options.nameColumn;
+  if (!recognized.length) return column;
+  if (column===options.amountColumn) throw new Error('Choose an amount column separate from the property names.');
+  const names = new Set<string>();
+  for (const row of sheet.rows.slice((options.headerRow??-1)+1)) {
+    const label = text(row[column]?.value);
+    if (label && !isTotal(label) && text(row[options.amountColumn]?.value)) names.add(normalizePropertyName(label));
+    if (names.size>1) throw new Error('This file contains amounts for multiple properties. Choose Match By Property Name to review each property separately.');
+  }
+  return column;
+}
 
 export function buildPropertyImportPreview(month: Month, sheet: ImportSheet, options: PropertyImportOptions): PropertyImportPreview {
   if (sheet.error) throw new Error(sheet.error);
@@ -73,15 +103,31 @@ export function buildPropertyImportPreview(month: Month, sheet: ImportSheet, opt
     ({ rows, changes } = isReservationExport(sheet, options.headerRow!, columns)
       ? airbnbReservationPreview(property, sheet, options, columns)
       : airbnbPreview(property, sheet, options, columns));
+    // A full Airbnb export can replace unverified platform details. Bank evidence
+    // and checked receipts still require an individual review.
+    for (const change of changes) {
+      if (change.kind!=='updatePayment') continue;
+      const before = property.payments.find(payment=>payment.id===change.paymentId);
+      if (before && hasBankEvidence(before)) throw new Error('This Airbnb payment has bank, recipient or verification details. Review it in the property record.');
+    }
   } else {
     if (columns.paidOut >= 0 || columns.arrival >= 0) throw new Error('Incomplete Airbnb headers. Include Type, Amount, Paid out, Currency and either Arriving by date or Date.');
     if (options.destination === 'total') throw new Error('Choose a payment destination. Enter Owner Payable manually.');
+    const sourceColumn=singlePropertyColumn(sheet,options,columns.headers);
     // Use a synthetic name column so uploaded listing names never select a database property.
     const nameColumn = sheet.rows.reduce((max, row) => Math.max(max, row.length), 0);
-    const mappedSheet = { ...sheet, rows: sheet.rows.map(row => { const cells = row.slice(); const sourceName = text(row[options.nameColumn]?.value); cells[nameColumn] = { value: isTotal(sourceName) ? sourceName : property.name }; return cells; }) };
+    const mappedSheet = { ...sheet, rows: sheet.rows.map(row => {
+      const cells = row.slice();
+      const label = sourceColumn < 0 ? row.find(cell => isTotal(text(cell?.value))) : row[sourceColumn];
+      const sourceName = text(label?.value);
+      cells[nameColumn] = { value: isTotal(sourceName) ? sourceName : property.name };
+      return cells;
+    }) };
     const type = options.destination.startsWith('Airbnb') ? 'Airbnb' : options.destination === 'Vrbo' ? 'Vrbo' : 'Owner';
     const slot = type === 'Airbnb' ? Number(options.destination.slice(-1)) - 1 : 0;
-    const mappedProperty = { ...property, payments: property.payments.slice() };
+    const candidates = type==='Airbnb' ? property.payments.filter(payment=>payment.type===type) : paymentTargets(property,type);
+    if (type!=='Airbnb' && candidates.length>1) throw new Error(`Multiple ${type} payments exist. Choose the specific payment in the property record.`);
+    const mappedProperty = { ...property, payments: candidates };
     const temporaryIds = new Set<string>();
     while (mappedProperty.payments.filter(payment => payment.type === type).length <= slot) {
       const id = `manual-import-${mappedProperty.payments.length}`;
@@ -89,6 +135,19 @@ export function buildPropertyImportPreview(month: Month, sheet: ImportSheet, opt
       mappedProperty.payments.push({ id, type, amountCents: null, payoutDate: '', bundleCents: null, bankDate: '', bankCents: null, verifiedByDaisy: false });
     }
     ({ rows, changes } = buildImportPreview({ ...month, properties: [mappedProperty] }, mappedSheet, { ...options, nameColumn }));
+    for (const row of rows) {
+      if (sourceColumn>=0) row.name=text(sheet.rows[row.sourceRow-1][sourceColumn]?.value);
+    }
+    const target = candidates[slot];
+    if (target && hasPaymentEvidence(target) && changes.length) {
+      if (rows.some(row=>row.status==='ready' && row.proposedCents!==target.amountCents))
+        throw new Error('This payment has payout, recipient or verification details. Review it in the property record.');
+      changes=[];
+      for (const row of rows) if (row.status==='ready') {
+        row.status='skipped';
+        row.reason='Already imported; unchanged.';
+      }
+    }
     changes = changes.map(change => change.kind === 'updatePayment' && temporaryIds.has(change.paymentId)
       ? { kind: 'appendPayments', propertyId: property.id, payments: [{ amountCents: change.fields.amountCents!, type }] }
       : change);

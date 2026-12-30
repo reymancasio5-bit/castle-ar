@@ -32,6 +32,24 @@ test('automatic preparation asks only for missing source account and currency',a
  }finally{if(root)await act(async()=>root.unmount());}
 }));
 
+test('pre-matched RBC files label property and reporting month automatically in source preview',async()=>withUi(async server=>{
+ const {default:Mapping}=await server.ssrLoadModule('/src/BankSpreadsheetMapping.tsx');
+ const {prepareBankSheet}=await server.ssrLoadModule('/src/bank-ai.ts');
+ const sheet={name:'Sheet1',rows:[['Account Number: 5864'],
+  ['Transaction Date','Description 1','Description 2','CAD$','Reference','Property','Reporting Month'],
+  ['2026-12-30','e-Transfer - Autodeposit','EXAMPLE SENDER','3401.11','AB12345','65 Example Blvd - unit 4010','October 2026']
+ ].map(r=>r.map(value=>({value})))};
+ const draft=await prepareBankSheet(sheet,'matched.csv',{id:'november'},async()=>{throw Error('Unexpected AI call');});
+ let root:any;
+ try{
+  await act(async()=>{root=TestRenderer.create(React.createElement(Mapping,{drafts:[draft],onChange(){},disabled:false}));});
+  const roles=root.root.findAllByProps({className:'bank-column-role'}).map((cell:any)=>cell.children.join(''));
+  assert.deepEqual(roles,['Bank Date','Statement Text','Statement Text','Deposit Amount','Reference','Property Match','AR Month']);
+  assert.equal(root.root.findAllByType('select').length,0);
+  assert.equal(parseBankSpreadsheet([sheet],draft.source,draft).deposits[0].serviceMonth,'2026-10');
+ }finally{if(root)await act(async()=>root.unmount());}
+}));
+
 test('recognized RBC files show source evidence without asking for column choices',async()=>withUi(async server=>{
  const {default:Mapping}=await server.ssrLoadModule('/src/BankSpreadsheetMapping.tsx');
  const sheet={name:'RBC',rows:[['Account Number','Transaction Date','Description 1','Description 2','CAD$'],['012340097524','2026-11-23','e-Transfer - Autodeposit','Example Owner CAUbCAdT',5000]].map(r=>r.map(value=>({value})))};

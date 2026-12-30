@@ -119,6 +119,52 @@ test('plain spreadsheets exclude total rows when summing into a selected propert
   assert.deepEqual(result.changes, [{ kind: 'updatePayment', paymentId: 'a0', fields: { amountCents: 1200 } }]);
 });
 
+test('single-property files with no recognized property column still skip labeled summary rows',()=>{
+  const plain=sheet([['Description','Amount'],['First payment',12],['Total',12]]);
+  const result=importer.buildPropertyImportPreview(month,plain,{...options,nameColumn:-1,amountColumn:1,sumDuplicates:true});
+  assert.deepEqual(result.changes,[{kind:'updatePayment',paymentId:'a0',fields:{amountCents:1200}}]);
+  assert.equal(result.skippedCount,1);
+});
+
+test('single-property review preserves source names and refuses to sum different properties',()=>{
+  const config={...options,nameColumn:0,amountColumn:1,sumDuplicates:true};
+  const rows=sheet([['Property Name','Amount'],['North Listing',12],['NORTH  LISTING',10],['Unused','']]);
+  const review=importer.buildPropertyImportPreview(month,rows,config);
+  assert.deepEqual(review.rows.slice(0,2).map(row=>[row.name,row.propertyName]),[['North Listing','Jarvis'],['NORTH  LISTING','Jarvis']]);
+  assert.equal(review.changes.length,1);
+  rows.rows[2][0].value='Other Listing';
+  for (const nameColumn of [0,-1,1]) {
+    assert.throws(()=>importer.buildPropertyImportPreview(month,rows,{...config,nameColumn}),/multiple properties.*match by property/i);
+  }
+});
+test('single-property imports respect protected rows and never choose the first of several Owner or Vrbo payments',()=>{
+  const plain=sheet([['Property Name','Amount'],['Jarvis',11]]);
+  for(const type of ['Owner','Vrbo','Airbnb'] as const){
+    const config={...options,nameColumn:0,amountColumn:1,destination:type==='Airbnb'?'Airbnb1' as const:type};
+    const current=structuredClone(month);
+    const payment={...current.properties[0].payments[0],type,amountCents:1000};
+    for(const evidence of [{bankDate:'2026-10-01'},{bankDetails:'Checking 1000'},{bankCents:0},{verifiedByDaisy:true},{verifiedBySystem:true},{receivedBy:'owner' as const},{payoutDate:'2026-10-02'},{bundleCents:500}]){
+      current.properties[0].payments=[{...payment,...evidence}];
+      assert.throws(()=>importer.buildPropertyImportPreview(current,plain,config),/verification details/i);
+      const same=sheet([['Property Name','Amount'],['Jarvis',10]]);
+      assert.deepEqual(importer.buildPropertyImportPreview(current,same,config).changes,[]);
+    }
+    if(type==='Airbnb')continue;
+    current.properties[0].payments=[payment,{...payment,id:'another'}];
+    assert.throws(()=>importer.buildPropertyImportPreview(current,plain,config),/multiple .* payments/i);
+    current.properties[0].payments[0].amountCents=null;
+    assert.deepEqual(importer.buildPropertyImportPreview(current,plain,config).changes,[{kind:'updatePayment',paymentId:'another',fields:{amountCents:1100}}]);
+  }
+});
+
+test('explicit Airbnb replacements protect bank evidence and verification',()=>{
+  for(const evidence of [{bankDate:'2026-10-01'},{bankDetails:'Checking 1000'},{bankCents:0},{verifiedByDaisy:true},{verifiedBySystem:true},{receivedBy:'owner' as const}]){
+    const current=structuredClone(month);
+    Object.assign(current.properties[0].payments[0],{amountCents:1000},evidence);
+    assert.throws(()=>importer.buildPropertyImportPreview(current,data,{...options,airbnbSlot:'1'}),/verification details/i);
+  }
+});
+
 test('manual imports append only the selected platform row when its slot is missing', () => {
  const compact=structuredClone(month);
  compact.properties[0].payments=[{id:'owner',type:'Owner',amountCents:0,payoutDate:'',bundleCents:null,bankDate:'',bankCents:null,verifiedByDaisy:false}];

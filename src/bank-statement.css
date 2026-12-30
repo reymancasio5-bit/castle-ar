@@ -65,5 +65,4 @@
 .bank-individual-payouts{margin-top:8px;font-size:12px}.bank-individual-payouts summary{min-height:44px;padding:12px 0;cursor:pointer;font-weight:600}
 .bank-individual-payouts>label{display:flex;align-items:flex-start;gap:9px;padding:10px 0;min-height:44px;border-bottom:1px solid #e9ede4;font-weight:400}
 .bank-individual-payouts>label input{margin-top:3px}.bank-individual-payouts p{font-size:12px;line-height:1.6}
-.owner-original-evidence summary{min-height:44px;padding:12px 0;cursor:pointer;font-size:12px;font-weight:600}.owner-original-evidence p{font-size:12px;line-height:1.6;white-space:pre-wrap}
 @media(max-width:780px){.bank-match-select input{font-size:16px}}

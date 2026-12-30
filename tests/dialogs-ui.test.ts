@@ -100,3 +100,67 @@ test('the import dialog identifies the payment column and explains the date used
   assert.ok(table.findAllByType('td').some((td:any)=>td.children.includes('2026-11-30') &&
     td.findAllByType('small').some((note:any)=>/Payout Row Date/i.test(note.children.join('')))));
 });
+
+test('a property list previews only after choosing a field, resolving names and skipping unwanted rows',async()=>{
+  const selectedMonth={...month,properties:[
+    {id:'a',name:'Cedar Court',manager:'Taylor',payments:[],totalCents:3300},
+    {id:'b',name:'Berry House',manager:'Taylor',payments:[],totalCents:2000},
+  ]};
+  const initialFile=new File(['Property Name,Amount\nCedar Court,42.25\nBerry,31.50\nUnknown,30'],'amounts.csv');
+  const saved:any[]=[];
+  const props={month:selectedMonth,initialFile,onApply:async(changes:any)=>{saved.push(changes);},onClose(){}};
+  await act(async()=>{root=TestRenderer.create(React.createElement(ConfirmationProvider,null,React.createElement(ImportWizard,props)));});
+  const next=()=>root.root.findByType('footer').findAllByType('button').at(-1);
+  const field=(label:string)=>root.root.findByProps({'aria-label':label});
+  for(let i=0;i<100&&!root.root.findAllByProps({'aria-label':'Update This Field'}).length;i++)await act(async()=>{await new Promise(r=>setTimeout(r,5));});
+  assert.equal(field('Amount Column').props.value,1);
+  assert.equal(next().props.disabled,true);
+  await act(async()=>field('Update This Field').props.onChange({target:{value:'total'}}));
+  await act(async()=>field('Property For Row 3').props.onChange({target:{value:'Berry House'}}));
+  assert.equal(next().props.disabled,true);
+  await act(async()=>field('Skip Row 4').props.onClick());
+  assert.equal(next().props.disabled,false);
+  await act(async()=>next().props.onClick());
+  assert.equal(saved.length,0);
+  assert.ok(field('Payment Changes').findAllByType('td').some((td:any)=>td.children.includes('42.25')));
+  await act(async()=>next().props.onClick());
+  assert.deepEqual(saved,[[{kind:'setTotal',propertyId:'a',amountCents:4225},{kind:'setTotal',propertyId:'b',amountCents:3150}]]);
+});
+
+test('choosing an Airbnb listing preloads the monthly fee without creating a second property',async()=>{
+  const selectedMonth={...month,properties:[{id:'cedar',name:'Cedar Court',manager:'Taylor',payments:[],totalCents:5501}]};
+  const saved:any[]=[];
+  const props={month:selectedMonth,initialFile:file,airbnbRecipientSupported:true,onApply:async(changes:any)=>{saved.push(changes);},onClose(){}};
+  await act(async()=>{root=TestRenderer.create(React.createElement(ConfirmationProvider,null,React.createElement(ImportWizard,props)));});
+  const next=()=>root.root.findByType('footer').findAllByType('button').at(-1);
+  for(let i=0;i<100&&!root.root.findAllByProps({className:'amount-suggestion'}).length;i++)await act(async()=>{await new Promise(r=>setTimeout(r,5));});
+  await act(async()=>root.root.findByProps({className:'amount-suggestion'}).findByType('button').props.onClick());
+  assert.equal(root.root.findByProps({inputMode:'decimal'}).props.value,'55.01');
+  await act(async()=>root.root.findByProps({type:'radio',value:'castle'}).props.onChange());
+  await act(async()=>next().props.onClick());
+  await act(async()=>next().props.onClick());
+  assert.equal(saved[0].length,1);
+  assert.equal(saved[0][0].kind,'appendPayments');
+  assert.equal(saved[0][0].propertyId,'cedar');
+});
+
+for(const fromListing of [true,false]) test(`replacing files resets the recipient and restores ${fromListing?'the Listings shortcut':'an empty destination'}`,async()=>{
+  const selectedMonth={...month,properties:[{id:'cedar',name:'Cedar Court',manager:'Taylor',payments:[],totalCents:5501}]};
+  const props={month:selectedMonth,initialFile:file,airbnbRecipientSupported:true,onApply:async()=>{},onClose(){},
+    initialListing:fromListing?{name:'Cedar Court',manager:'Taylor',total:'55.01'}:undefined};
+  await act(async()=>{root=TestRenderer.create(React.createElement(ConfirmationProvider,null,React.createElement(ImportWizard,props)));});
+  const name=()=>root.root.findByProps({list:'import-properties'});
+  const fee=()=>root.root.findByProps({inputMode:'decimal'});
+  const owner=()=>root.root.findByProps({type:'radio',value:'owner'});
+  for(let i=0;i<100&&!root.root.findAllByProps({list:'import-properties'}).length;i++)await act(async()=>{await new Promise(r=>setTimeout(r,5));});
+  await act(async()=>name().props.onChange({target:{value:'Cedar Court'}}));
+  await act(async()=>fee().props.onChange({target:{value:'77.80'}}));
+  await act(async()=>owner().props.onChange());
+  const revised=new File([file],'replacement.csv');
+  await act(async()=>root.root.findByProps({type:'file'}).props.onChange({target:{files:[revised]}}));
+  for(let i=0;i<100&&owner().props.checked;i++)await act(async()=>{await new Promise(r=>setTimeout(r,5));});
+  assert.equal(owner().props.checked,false);
+  assert.equal(name().props.value,fromListing?'Cedar Court':'');
+  assert.equal(fee().props.value,fromListing?'55.01':'');
+  assert.equal(root.root.findByType('footer').findAllByType('button').at(-1).props.disabled,true);
+});

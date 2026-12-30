@@ -25,7 +25,7 @@ export function paymentDraftToFields(payment: Payment, draft: PaymentDraft): Par
   if (next.bankDate !== payment.bankDate) fields.bankDate = next.bankDate;
   if (next.bankCents !== payment.bankCents) fields.bankCents = next.bankCents;
   if (next.verifiedByDaisy !== payment.verifiedByDaisy) fields.verifiedByDaisy = next.verifiedByDaisy;
-  if (draft.bankDetails !== undefined && draft.bankDetails.trim() !== (payment.bankDetails ?? '')) fields.bankDetails = draft.bankDetails.trim();
+  if (draft.bankDetails !== undefined && draft.bankDetails !== (payment.bankDetails ?? '') && draft.bankDetails.trim() !== (payment.bankDetails ?? '')) fields.bankDetails = draft.bankDetails.trim();
   if (draft.type !== undefined && draft.type !== payment.type) fields.type = draft.type;
   return fields;
 }

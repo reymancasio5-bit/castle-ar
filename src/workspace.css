@@ -1,0 +1,338 @@
+/* Monthly receivables and shared navigation */
+.app-shell {
+  --ink: #142c39;
+  --slate: #586b79;
+  --teal: #087568;
+  --seafoam: #e6f5f1;
+  --line: #dde5e9;
+  --tint: #f5f8fa;
+  --gutter: clamp(22px, 2.5vw, 42px);
+  --rail: 218px;
+  background: var(--tint);
+  color: var(--ink);
+}
+.app-shell .main-shell {background: transparent; margin-left: var(--rail)}
+.app-shell main {padding: 26px var(--gutter) 84px}
+.app-shell .sidebar {width: var(--rail); background: #102f36; padding: 28px 14px 0}
+.sidebar .brand {padding-bottom: 24px}
+.brand .brand-wordmark {font-size: 33px}
+.brand .brand-lockup .brand-caption {font-size: 17px; color: #dce9ea; margin-top: 3px}
+.sidebar .nav-label {font-size:11px; color:#91b2b7; margin:24px 0 10px; letter-spacing:1px}
+.sidebar .nav-item {font-size:13px; color:#d4e2e5; min-height:44px; margin-bottom:3px; gap:11px; padding:10px 12px; border-radius:8px}
+.sidebar .nav-item:hover {background:#ffffff12; color:white}
+.sidebar .nav-item.active {background:#1b5557; color:#fff}
+.nav-active-dot {background:#64d8c0}
+.sidebar .nav-count {font-size:11px; background:#ffffff12; color:#e7f8f6; border:0; border-radius:6px; padding:2px 6px}
+.app-shell .topbar {height:60px; padding:0 var(--gutter); border-color:var(--line)}
+.breadcrumbs, .connection-indicator {font-size:12px; color:var(--slate)}
+.breadcrumbs strong {color:var(--ink)}
+.connection-indicator.connected > span {background:#0c977f; box-shadow:0 0 0 3px #e8f7ef}
+.guide-trigger,.review-payments,.clear-filters,.ledger-actions button,.expand-property,.use-balance {
+  display:inline-flex; align-items:center; gap:6px; border:0; background:none;
+  color:var(--teal); font-size:12px; font-weight:600; padding:0; min-height:32px;
+}
+.guide-trigger {color:var(--ink)}
+.guide-trigger:hover,.review-payments:hover,.clear-filters:hover,.use-balance:hover {text-decoration:underline; text-underline-offset:3px}
+.page-heading {margin-bottom:21px}
+.page-heading h1 {font-size:clamp(25px,2.1vw,31px); color:var(--ink); letter-spacing:-.9px}
+
+.month-select,.sync-button {border-color:#d2dee3; border-radius:8px; color:var(--slate); height:41px}
+.month-select select {font-size:13px; color:var(--ink)}
+.month-select > svg:first-child {color:var(--teal)}
+.monthly-summary,.records-panel {border:1px solid var(--line); background:#fff; border-radius:13px; box-shadow:0 2px 4px #102f3604}
+.monthly-summary {margin-bottom:20px}
+.monthly-metrics {display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); padding:20px 0}
+.monthly-metrics .metric-card {padding:0 clamp(12px,1.5vw,26px); border:0; border-radius:0; box-shadow:none; min-width:0}
+.monthly-metrics .metric-card + .metric-card {border-left:1px solid var(--line)}
+.monthly-metrics .metric-header {font-size:12px; color:#485e6b; font-weight:600; gap:8px; justify-content:flex-end; flex-direction:row-reverse}
+.monthly-metrics .metric-icon {width:28px; height:28px; flex-shrink:0; border-radius:8px; color:#365c72; background:#edf3f8}
+.monthly-metrics .green .metric-icon {background:var(--seafoam); color:var(--teal)}
+.monthly-metrics .amber .metric-icon {background:#fff2dd; color:#ad5e09}
+.monthly-metrics .credit .metric-icon {background:#f2efff; color:#6552a6}
+.monthly-metrics .blue .metric-icon {color:#2763ad; background:#eaf3ff}
+.monthly-metrics .metric-card .metric-value {color:var(--ink); margin-top:9px; font-size:clamp(21px,1.85vw,30px); letter-spacing:-.8px; gap:12px; line-height:1.27; overflow-wrap:anywhere}
+.monthly-metrics .green .metric-value {color:var(--teal)}
+.monthly-metrics .metric-detail {font-size:12px; color:var(--slate); margin-top:5px}
+.review-payments {min-height:20px; letter-spacing:0}
+.monthly-breakdown {border-top:1px solid var(--line); font-size:12px; color:var(--slate)}
+.monthly-breakdown summary, .payment-extras summary, .receipt-editor summary,.edit-assignment summary {
+  cursor:pointer; list-style:none; display:flex; align-items:center; gap:10px; font-weight:600;
+}
+:is(.monthly-breakdown,.payment-extras,.receipt-editor,.edit-assignment) summary::-webkit-details-marker {display:none}
+.monthly-breakdown summary {padding:13px clamp(12px,1.5vw,26px); gap:16px}
+.coverage-track {flex:1; height:6px; border-radius:12px; background:#e7eeef; overflow:hidden}
+.coverage-track span {display:block; height:100%; background:#139481; border-radius:12px}
+.monthly-breakdown summary b {color:var(--ink); min-width:40px}
+.breakdown-label {color:var(--teal); display:flex; align-items:center; gap:7px; margin-left:12px}
+.monthly-breakdown[open] .breakdown-label svg, .payment-extras[open] summary svg {transform:rotate(180deg)}
+.breakdown-body {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:28px; padding:20px 22px; background:#f9fbfb; border-radius:0 0 13px 13px}
+.breakdown-body h3 {font-size:14px; color:var(--ink); margin-bottom:10px}
+.breakdown-body p {display:flex; justify-content:space-between; margin:5px 0; font-size:13px; line-height:1.6; gap:10px}
+.breakdown-body b {font-variant-numeric:tabular-nums; color:var(--ink)}
+.breakdown-body > div:not(:last-child) p:last-child {border-top:1px solid var(--line); padding-top:8px; margin-top:8px}
+.records-panel {--filter-control-height:40px}
+.records-panel .panel-heading {align-items:center; padding:18px 21px 14px; flex-wrap:wrap}
+.records-panel .panel-heading h2 {font-size:17px; color:var(--ink); letter-spacing:-.5px}
+.records-panel .panel-heading p {color:var(--slate); font-size:12px; max-width:420px}
+.records-panel .count-pill {height:22px; font-size:12px; color:#435865; background:#edf2f5; border-radius:7px}
+.records-panel .panel-actions {flex-wrap:wrap}
+.records-panel .panel-actions .button,.ledger-pager .button {font-size:12px; padding:9px 13px; font-weight:600; border-radius:8px; min-height:37px}
+.records-panel .panel-actions .secondary,.ledger-pager .button {color:#304957; border-color:#d5dfe4}
+.records-panel .panel-actions .primary {background:var(--teal); border-color:var(--teal)}
+.records-panel .panel-actions .primary:hover {background:#095f56}
+.records-panel .record-tabs {padding:0 21px; gap:24px; border-bottom-color:var(--line)}
+.records-panel .record-tabs button {font-size:13px; min-height:42px; padding:7px 0 12px; font-weight:550; color:var(--slate)}
+.records-panel .record-tabs button.selected {color:var(--teal); border-color:var(--teal)}
+.records-panel .record-tabs button span {background:var(--tint); color:var(--slate); font-size:11px; font-weight:600; padding:2px 6px; border-radius:5px}
+.records-panel .record-tabs .selected span {color:var(--teal); background:var(--seafoam)}
+body .app-shell .records-panel .filter-row {display:flex; flex-wrap:wrap; padding:15px 21px; gap:10px}
+body .app-shell .records-panel .filter-row .search-field {flex:1 1 230px}
+body .app-shell .records-panel .filter-row .select-field {width:auto; flex:0 1 175px}
+body .app-shell .records-overview .filter-row .status-select {display:none}
+.records-panel .search-field input {width:100%; min-width:0}
+.records-panel .filter-row .clear-filters {padding:4px; white-space:nowrap}
+.records-panel .table-footer {padding:15px 21px; flex-wrap:wrap; font-size:12px; gap:8px 18px; color:var(--slate)}
+.records-panel .table-footer button {font-size:12px; color:var(--teal); font-weight:600; min-height:30px}
+.records-panel .table-footer span {margin-right:auto}
+.page-footer {font-size:11px; color:var(--slate)}
+
+/* Financial figures stay right-aligned. Narrow panels switch to stacked rows. */
+.ledger-page {scroll-margin-top:12px}
+.ledger-scroll {overflow:auto}
+.ledger-cards {display:none}
+.ledger-table {width:100%; min-width:0; table-layout:auto; border-collapse:collapse; color:var(--ink)}
+.ledger-table :is(th,td) {
+  padding:13px clamp(7px,1cqw,18px); vertical-align:middle; font-size:13px; text-align:right; white-space:nowrap;
+  font-variant-numeric:tabular-nums; color:#263f4e; border-top:1px solid #e7edef; border-bottom:0;
+}
+.ledger-table :is(th,td):first-child {padding-left:21px; text-align:left; width:33%; white-space:normal}
+.ledger-table :is(th,td):last-child {padding-right:21px}
+.ledger-table :is(th,td):nth-last-child(2) {text-align:center}
+.ledger-table th,.register-head {background:#f4f7f9; color:#506573; font-size:12px; letter-spacing:0; font-weight:600; padding-block:11px}
+.ledger-table th button {display:inline-flex; align-items:center; gap:5px; border:0; background:none; padding:0; color:inherit; font-weight:inherit}
+.ledger-table th button svg {color:#92a3ac}
+.ledger-table th:not([aria-sort=none]) button,.ledger-table th:not([aria-sort=none]) svg,.ledger-table th button:hover {color:var(--teal)}
+.ledger-table tbody tr:hover,.ledger-table .expanded-row {background:#f7fbfb}
+.ledger-table tfoot td {background:#f6f9fa; font-size:13px; color:var(--ink); font-weight:700; padding-block:16px}
+.app-shell[data-density=compact] .ledger-table tbody td {padding-block:6px}
+.ledger-table .due-amount {font-weight:700; color:#945311}
+.ledger-table .settled-amount {color:#687e8c}
+.expand-property {text-align:left; width:100%; gap:10px; padding:0; line-height:1.45; color:var(--ink)}
+.expand-property > svg,.receipt-editor summary > svg,.edit-assignment summary > svg {color:#6b818e; transition:transform .16s}
+.expand-property[aria-expanded=true] > svg,.receipt-editor[open] > summary > svg,.edit-assignment[open] > summary > svg {transform:rotate(90deg); color:var(--teal)}
+.expand-property strong,.register-name strong {font-size:13.5px; color:var(--ink); font-weight:650; display:block; overflow-wrap:anywhere}
+.expand-property:hover strong,.register-item:hover .register-name strong {color:var(--teal)}
+.expand-property small,.register-item small,.receipt-editor small {font-size:12px; color:var(--slate); font-weight:400; display:block; margin-top:2px; overflow-wrap:anywhere}
+.records-panel .status-badge,.register-item :is(.system-badge,.verification-label) {
+  display:inline-flex; align-items:center; justify-content:center; gap:5px; line-height:1.4;
+  padding:4px 9px; font-size:11.5px; font-weight:600; border-radius:20px; white-space:nowrap;
+}
+.records-panel .status-badge > span {height:6px; width:6px; background:currentColor; border-radius:50%}
+.records-panel .status-badge.paid,.register-item :is(.matched,.verified) {color:#08715d; background:#e3f6ef}
+.records-panel .status-badge.partial {color:#915109; background:#fff1d9}
+.records-panel .status-badge.unpaid,.register-item .mismatch {color:#ad3d37; background:#ffedeb}
+.records-panel .status-badge.overpaid {color:#634ba1; background:#f1ecff}
+.ledger-table .credit-value {font-size:12px; color:#634ba1}
+.ledger-actions {display:flex; justify-content:flex-end; align-items:center; gap:8px}
+.ledger-actions .add-receipt {color:var(--teal); font-weight:600; gap:4px; white-space:nowrap; padding:0 7px; border-radius:6px}
+.ledger-actions .edit-record {justify-content:center; color:#526b77; border-radius:6px; padding:0 7px}
+.ledger-actions button:hover {background:var(--seafoam); color:#055c4f}
+.ledger-table tbody .detail-row > td {padding:0; width:auto; text-align:left; white-space:normal}
+.ledger-detail {padding:16px 20px 17px; background:#f5faf9; border-left:3px solid #258d80}
+.ledger-detail-heading {display:flex; flex-wrap:wrap; gap:8px 20px; align-items:center; font-size:12px; color:var(--slate)}
+.ledger-detail-heading strong {font-size:13px; color:var(--ink); margin-right:auto}
+.ledger-detail-heading b {margin-left:4px}
+.ledger-detail p {font-size:12px; color:var(--slate); margin-top:10px; line-height:1.5}
+.ledger-detail .ar-comparison {color:#864c0d}
+.ledger-detail .payment-register {margin-top:12px; border-radius:8px; border:1px solid var(--line); overflow:hidden}
+.ledger-pager {display:flex; align-items:center; justify-content:flex-end; gap:8px; padding:12px 20px; border-top:1px solid var(--line); color:var(--slate); font-size:12px}
+.ledger-pager span {margin-right:auto}
+.payment-register {container:register / inline-size}
+.register-line {display:grid; grid-template-columns:minmax(150px,2fr) repeat(3,minmax(89px,1fr)) minmax(94px,1fr) minmax(110px,1fr) 100px 16px; gap:10px; align-items:center; padding-inline:20px; border-top:1px solid var(--line)}
+.register-line > span:nth-child(n+2):nth-child(-n+4) {text-align:right}
+.register-line > span:nth-child(5) {padding-left:8px}
+.register-item {width:100%; border:0; border-top:1px solid #e7edef; background:white; padding-block:14px; text-align:left; color:var(--ink); font-size:13px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere}
+.register-item:hover {background:#f6fbfa}
+.register-item > span {min-width:0}
+.register-item > svg {color:#738791}
+.register-item :is(.system-badge,.verification-label) {font-size:11px; padding:5px 7px}
+.register-item :is(.pending,.verification-label:not(.verified)) {background:#f1f4f7; color:#50616f}
+@container register (max-width: 930px) {
+  .register-head {display:none}
+  .register-item {grid-template-columns:repeat(3,minmax(0,1fr)); padding:15px; gap:14px}
+  .register-item .register-name {grid-column:1/-1}
+  .register-item > span[data-label] {text-align:left; padding:0}
+  .register-item > span[data-label]::before {content:attr(data-label); color:var(--slate); font-size:11px; display:block; margin-bottom:3px}
+  .register-item > svg {display:none}
+}
+@container register (max-width: 460px) {
+  .register-item {grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; padding-inline:12px}
+}
+@container record-filters (max-width: 935px) {
+  .ledger-scroll {display:none}
+  .ledger-cards {display:grid; grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ledger-cards .property-mobile-card {min-width:0; padding:17px; border-top:1px solid var(--line); display:flex; flex-direction:column; gap:14px}
+  .ledger-cards .property-mobile-card:nth-child(even) {border-left:1px solid var(--line)}
+  .ledger-cards .mobile-status {margin-left:auto; flex-direction:column; align-items:flex-end; gap:2px}
+  .ledger-cards .mobile-property-amounts {margin:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; padding:12px 0 0; border-top:1px solid var(--line)}
+  .ledger-cards .mobile-property-amounts small {display:block; font-size:11.5px; margin-bottom:3px}
+  .ledger-cards .mobile-property-amounts strong {font-variant-numeric:tabular-nums; font-size:14px; overflow-wrap:anywhere}
+  .ledger-cards .mobile-bank-details {margin:0; font-size:12px}
+  .ledger-cards .ledger-actions {margin-top:auto; justify-content:space-between}
+  .ledger-cards .ledger-actions button {min-height:38px; font-size:13px; padding:0 10px}
+  .ledger-cards .add-receipt {background:var(--seafoam)}
+  .ledger-cards .ledger-detail {padding:12px; border-radius:8px}
+  .ledger-mobile-total {grid-column:1/-1; font-weight:600; color:var(--ink); background:var(--tint); padding:15px; font-size:13px}
+}
+@container record-filters (max-width: 720px) {
+  .ledger-cards {grid-template-columns:minmax(0,1fr)}
+  .records-panel .panel-actions {width:100%}
+  .records-panel .panel-actions .button {flex:1 1 auto}
+  .records-panel .record-tabs {display:none}
+  body .app-shell .records-panel .filter-row .status-select {display:flex}
+  body .app-shell .records-panel .filter-row .search-field {flex-basis:100%}
+  body .app-shell .records-panel .filter-row .select-field {flex:1 1 125px}
+  .records-panel .panel-heading, body .app-shell .records-panel .filter-row {padding:14px}
+  .records-panel .panel-heading {padding-bottom:0; gap:12px}
+}
+
+/* Payment entry and the existing record drawer */
+.dialog {--teal:#087568; --slate:#586b79}
+.dialog.record-payment {width:540px}
+.record-payment fieldset,.receipt-editor fieldset {border:0; min-width:0; margin:0; padding:20px var(--gutter)}
+.payment-totals {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; background:#f3f8f8; border-radius:10px; padding:15px}
+.payment-totals span {font-size:12px; color:var(--slate); overflow-wrap:anywhere}
+.payment-totals strong {display:block; color:var(--ink); font-size:18px; margin-top:4px; font-variant-numeric:tabular-nums}
+.payment-pick {margin:20px 0 17px; font-size:13px}
+.payment-pick > div {display:flex; gap:8px; margin-top:8px}
+.payment-pick button {display:flex; justify-content:center; align-items:center; gap:6px; flex:1; background:white; color:var(--ink); font-weight:600; border:1px solid #ccdadc; border-radius:8px; padding:10px; min-height:41px}
+.payment-pick button:hover,.payment-pick button[aria-pressed=true] {border-color:var(--teal); color:var(--teal); background:#edfaf6}
+.direct-option {display:flex; gap:7px; align-items:center; font-size:13px; font-weight:600; margin-bottom:14px}
+.payment-entry-grid {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px}
+.payment-entry-grid label,.edit-assignment summary {font-size:13px; font-weight:600; color:var(--ink)}
+.payment-entry-grid label span,.payment-extras summary span {color:var(--slate); font-weight:400; font-size:12px}
+.payment-entry-grid input {display:block; padding:9px 12px; width:100%; min-height:43px; margin-top:7px; font-variant-numeric:tabular-nums}
+.payment-extras {margin-top:16px; border-top:1px solid var(--line); font-size:13px}
+.payment-extras summary {min-height:48px; gap:6px}
+.payment-extras p,.payment-projection p {font-size:13px; line-height:1.5; color:var(--slate); margin-top:7px}
+.payment-extras[open] {margin-bottom:14px}
+.payment-projection {background:#f4f8f8; padding:14px; border-radius:9px}
+.payment-projection strong {display:flex; justify-content:space-between; align-items:center; font-size:13px; gap:10px}
+.payment-projection b {color:var(--teal); font-size:18px}
+.payment-projection p:first-child {margin-top:0}
+.payment-projection .entry-warning {color:#96500b; font-weight:600}
+.record-payment .form-error {margin-top:10px}
+.record-payment .form-actions {display:flex; align-items:center; gap:10px; justify-content:flex-end; margin:0; padding:16px var(--gutter)}
+.record-payment .form-actions span {font-size:12px; color:var(--slate); margin-right:auto}
+.drawer-content .drawer-summary {margin-bottom:10px}
+.edit-assignment {margin-bottom:19px; border-bottom:1px solid var(--line)}
+.edit-assignment > summary {min-height:44px; color:var(--teal)}
+.drawer-content .record-property-fields {margin:10px 0 16px}
+.drawer-content .payment-cards {gap:10px; margin-top:12px}
+.receipt-editor {border:1px solid var(--line); border-radius:9px; background:white; scroll-margin:12px}
+.receipt-editor[open] {border-color:#92beb6}
+.receipt-editor > summary {font-size:13px; padding:13px; min-height:56px; flex-wrap:wrap}
+.receipt-editor > summary b {margin-left:auto; font-size:15px; font-variant-numeric:tabular-nums}
+.receipt-editor fieldset {padding:15px 15px 0; border-top:1px solid var(--line)}
+.receipt-editor .payment-field-grid {margin:0}
+.unused-rows {margin:8px 0}
+.unused-rows .payment-cards {margin:0 0 12px}
+@media (max-width:1190px) {
+  .app-shell {--rail:200px; --gutter:20px}
+  .app-shell .sidebar {padding-inline:11px}
+  .sidebar .nav-item {font-size:12.5px}
+  .monthly-metrics .metric-header {font-size:11.5px; gap:5px}
+  .monthly-metrics .metric-icon {width:22px; height:22px}
+  .monthly-metrics .metric-detail {font-size:11px}
+}
+@media (max-width:1070px) {
+  .monthly-metrics {grid-template-columns:repeat(4,minmax(0,1fr)); padding:14px 0 0}
+  .monthly-metrics .metric-card:last-child {grid-column:1/-1; display:flex; align-items:center; flex-wrap:wrap; border-left:0; border-top:1px solid var(--line); margin-top:16px; gap:12px; padding:10px 14px}
+  .monthly-metrics .metric-card:last-child .metric-value {display:flex; align-items:center; font-size:18px; margin:0}
+  .monthly-metrics .metric-card:last-child .metric-detail {margin:0 0 0 auto}
+  .breakdown-body {grid-template-columns:1fr 1fr}
+  .breakdown-body > div:last-child {grid-column:1/-1}
+}
+@media (max-width:780px) {
+  .app-shell {--rail:228px; --gutter:16px}
+  .app-shell .main-shell {margin-left:0}
+  .app-shell main {padding-top:20px}
+  .app-shell .topbar {height:53px}
+  .breadcrumbs > span, .breadcrumbs > svg, .topbar-divider,.guide-trigger > span {display:none}
+  .topbar-right {gap:14px}
+  .topbar-right .connection-indicator {display:inline-flex; font-size:11px}
+  .page-heading {margin-bottom:17px}
+
+  .month-select select {font-size:16px}
+  .page-heading .heading-actions {flex-wrap:nowrap}
+  .page-heading .month-select {height:44px}
+  .monthly-metrics .metric-card:not(:last-child) .metric-header {display:block}
+  .monthly-metrics .metric-card:not(:last-child) .metric-icon {display:none}
+  .monthly-metrics .metric-value {margin-top:4px}
+  .monthly-breakdown summary {gap:8px}
+  .records-panel {--filter-control-height:44px}
+  .records-panel .panel-actions .button {min-height:43px}
+  .receipt-editor summary .system-badge {font-size:11px}
+  .ledger-pager {flex-wrap:wrap; padding-inline:14px}
+}
+@media (max-width:620px) {
+  .app-shell {--gutter:12px}
+  .app-shell .page-heading {flex-direction:column; align-items:stretch; gap:13px}
+  .page-heading .heading-actions {width:100%}
+  .page-heading .month-select,.month-select select {flex:1}
+  .monthly-metrics {grid-template-columns:repeat(2,minmax(0,1fr)); padding:0}
+  .monthly-metrics .metric-card {padding:13px}
+  .monthly-metrics .metric-card:nth-child(3) {border-left:0}
+  .monthly-metrics .metric-card:nth-child(n+3) {border-top:1px solid var(--line)}
+  .monthly-metrics .metric-card:last-child {margin:0; gap:9px}
+  .monthly-metrics .metric-card:last-child .metric-value {font-size:17px}
+  .monthly-metrics .metric-card:last-child .metric-detail, .progress-label {display:none}
+  .monthly-metrics .metric-card:not(:last-child) .metric-header {display:flex}
+  .monthly-metrics .metric-card:not(:last-child) .metric-icon {display:grid}
+  .monthly-metrics .metric-card .metric-value {margin-top:5px}
+  .monthly-metrics .metric-detail {line-height:1.4; margin-top:3px}
+  .breakdown-label {margin-left:0}
+  .breakdown-body {grid-template-columns:minmax(0,1fr); gap:15px; padding:14px}
+  .records-panel .panel-actions {display:grid; grid-template-columns:repeat(2,minmax(0,1fr))}
+  .records-panel .panel-actions .button {white-space:normal; padding-inline:6px}
+  .records-panel .panel-actions .primary {grid-column:1/-1}
+  .records-panel .table-footer {padding:12px 14px}
+  .records-panel .table-footer span {flex-basis:100%}
+  .payment-entry-grid {grid-template-columns:minmax(0,1fr)}
+  .payment-totals {padding:10px; gap:7px}
+  .payment-totals span {font-size:11px}
+  .payment-totals strong {font-size:15px}
+  .record-payment .form-actions span {display:none}
+  .payment-pick button {padding-inline:5px}
+}
+
+/* Keep the assistant accessible without covering a row or the search box. */
+.topbar .assistant-launcher {position:static; flex:none; width:35px; height:35px; background:var(--teal); box-shadow:none}
+.topbar .assistant-launcher svg {width:19px; height:19px}
+.topbar .castle-assistant {inset:62px var(--gutter) auto auto; transform-origin:top right}
+.topbar-right {gap:15px}
+.monthly-summary {overflow:hidden}
+.ledger-detail-heading a {display:inline-flex; align-items:center; gap:5px; text-decoration:none; color:var(--teal); font-weight:600}
+.ledger-detail-heading a:hover {text-decoration:underline}
+.expected-caption {font-size:13px; line-height:1.5; color:var(--slate); margin:0 0 10px}
+@media (min-width:1200px) {
+  .ledger-table :is(th,td) {font-size:14px}
+  .ledger-table th,.records-panel .panel-actions .button,.monthly-metrics .metric-header,.guide-trigger,.ledger-actions .add-receipt {font-size:13px}
+  .expand-property strong,.register-name strong {font-size:14px}
+  .sidebar .nav-item {font-size:14px}
+  .records-panel .status-badge {font-size:12px}
+}
+@media (max-width:520px) {
+  .topbar-right {gap:10px}
+  .topbar-right .connection-indicator {max-width:125px; line-height:1.3}
+  .topbar-right .connection-indicator > span {flex-shrink:0}
+  .topbar .breadcrumbs {gap:3px}
+  .topbar .castle-assistant {right:16px}
+}
+@media (max-width:365px) {
+  .topbar .breadcrumbs strong {display:none}
+  .monthly-metrics .metric-card:not(:last-child) .metric-icon {display:none}
+  .monthly-metrics .metric-card {padding-inline:9px}
+  .monthly-metrics .metric-card:not(:last-child) .metric-header {display:block}
+  .records-panel .panel-actions .button {font-size:11px}
+}

@@ -1,0 +1,157 @@
+.bank-statement-modal .bank-source-preview [data-amount=true] {
+  color: #075e54;
+  background: #eaf7f4;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.bank-statement-modal .bank-source-preview tbody th { position: static; }
+.bank-column-role { display: block; margin-top: 5px; font-size: 11px; color: #087568; }
+.bank-statement-modal .bank-review-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 12px 0;
+  color: var(--copy);
+  font-size: 12px;
+}
+.bank-review-filter label { position: relative; flex: 1 1 320px; min-width: 0; }
+.bank-review-filter svg { position: absolute; left: 12px; top: calc(50% - 8px); pointer-events: none; }
+.bank-review-filter input {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 9px 10px 9px 36px;
+  font-size: 13px;
+}
+.bank-review-filter small { flex: 1 0 100%; font-size: 12px; }
+
+.bank-statement-modal .bank-platform-table td { line-height: 1.5; }
+.bank-statement-modal .bank-platform-table strong { color: var(--ink); }
+.bank-statement-modal .bank-platform-table .bank-deposit-amount { font-size: 14px; }
+.bank-single-payout { display: flex; align-items: flex-start; cursor: pointer; gap: 8px; }
+.bank-single-payout input { margin: 0; }
+.bank-statement-modal .bank-platform-table .bank-payout-editor td { padding: 0 14px; background: #f7fafa; }
+.bank-payout-choice summary, .bank-memo summary {
+  color: #087568;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  padding-block: 5px;
+}
+.bank-payout-choice summary { padding-block: 12px; font-size: 13px; }
+.bank-payout-choice p, .bank-memo p { margin: 8px 0; line-height: 1.5; color: var(--copy); }
+.bank-memo p { white-space: pre-wrap; }
+.bank-choice-tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr));
+  gap: 12px;
+}
+.bank-choice-tools .bank-match-select { min-width: 0; margin-top: 0; }
+.bank-choice-tools .bank-match-select select { text-overflow: ellipsis; }
+.bank-payout-list {
+  max-height: 305px;
+  overflow: auto;
+  border-radius: 8px;
+  background: white;
+  border: 1px solid var(--line);
+}
+.bank-payout-list label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.bank-payout-list label + label { border-top: 1px solid var(--line); }
+.bank-payout-list label:has(:checked) { background: #eaf7f4; }
+.bank-payout-list label:hover { background: #f1f7f6; }
+.bank-payout-list label > strong { margin-left: auto; font-variant-numeric: tabular-nums; }
+.bank-payout-list label > span { min-width: 0; }
+.bank-statement-modal .bank-payout-list small { margin: 3px 0 0; }
+.bank-payout-list > :is(button,p) { margin: 10px; }
+.bank-statement-modal .owner-split-total, .bank-payout-totals {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 8px 24px;
+  padding: 12px 14px;
+  margin: 12px 0;
+  border-radius: 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  background: #eaf7f4;
+  color: #28534f;
+}
+.bank-statement-modal :is(.owner-split-total,.bank-payout-totals) strong { margin-left: auto; color: #086154; }
+.bank-statement-modal :is(.owner-split-total,.bank-payout-totals)[data-over=true] { background: #fff2e0; }
+.bank-statement-modal :is(.owner-split-total,.bank-payout-totals)[data-over=true] strong { color: #992f16; }
+.bank-statement-modal .owner-payment-review .owner-allocation {
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(248px, auto);
+  gap: 8px 16px;
+  font-variant-numeric: tabular-nums;
+}
+.bank-statement-modal .owner-allocation label { line-height: 1.55; }
+.bank-statement-modal .owner-allocation small { font-size: 12px; color: var(--copy); }
+.bank-statement-modal .owner-allocation .owner-allocation-result { grid-column: auto; margin: 0; }
+.bank-statement-modal .owner-allocation[data-applied=true] .owner-allocation-result { color: var(--ink); font-weight: 600; }
+.owner-amount-controls { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+.bank-statement-modal .owner-amount-controls input { width: 126px; text-align: right; font-variant-numeric: tabular-nums; }
+.owner-amount-controls button {
+  border: 0;
+  background: transparent;
+  color: #087568;
+  font-size: 13px;
+  font-weight: 650;
+  min-height: 40px;
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+.owner-amount-controls button:hover { background: #eaf7f4; }
+@media (max-width: 780px) {
+  .bank-statement-modal .owner-payment-review .owner-allocation { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .owner-amount-controls { justify-content: space-between; }
+  .owner-amount-controls input { margin-left: auto; }
+  .bank-statement-modal .bank-platform-scroll { max-height: none; }
+  .bank-statement-modal .bank-platform-table { min-width: 0; }
+  .bank-platform-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .bank-statement-modal .bank-platform-table :is(tbody,tr,td) { display: block; width: 100%; }
+  .bank-statement-modal .bank-platform-table tr { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .bank-statement-modal .bank-platform-table tr.bank-payout-editor { padding: 0; }
+  .bank-statement-modal .bank-platform-table td { padding: 6px 0; border: 0; }
+  .bank-statement-modal .bank-platform-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 11px;
+    font-weight: 650;
+    color: var(--copy);
+    margin-bottom: 5px;
+  }
+  .bank-statement-modal .bank-payout-editor td::before { display: none; }
+  .bank-statement-modal :is(.owner-split-total,.bank-payout-totals) strong { margin-left: 0; }
+}
+
+.bank-review-body:not([hidden]) {display:contents}
+.bank-review-body[hidden] {display:none}
+.bank-statement-modal .owner-target-match,
+.bank-statement-modal .owner-links-confirm article {
+  padding:12px 16px; border:1px solid #cbe6dc; border-radius:10px;
+  background:#f1faf6; color:#155747; font-size:14px; line-height:1.5; margin-block:12px;
+  overflow-wrap:anywhere;
+}
+.bank-statement-modal .owner-target-match strong {display:flex;align-items:center;gap:7px}
+.bank-statement-modal .owner-target-match p,.bank-statement-modal .owner-links-confirm article p {margin-top:4px}
+.bank-statement-modal .owner-target-match.recorded {background:#f1f6fb; border-color:#d3e1eb; color:#2a5169}
+.bank-statement-modal .owner-target-match[data-review=true] {background:#fff9ed; border-color:#f1debb; color:#825017}
+.bank-statement-modal .owner-links-confirm {line-height:1.55;font-size:14px;color:#435d63}
+.bank-statement-modal .owner-links-confirm h3 {color:#153a33;margin-bottom:10px}
+
+.owner-target-balance {display:flex;gap:4px 20px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.owner-target-balance b {margin-left:4px}
+.bank-statement-modal .owner-payment-review .bank-memo {margin-block:6px;font-size:13px;overflow-wrap:anywhere}
+.bank-statement-modal .owner-payment-review .bank-memo summary {padding-block:8px}
+.bank-statement-modal .owner-payment-review .bank-memo p {margin:4px 0;line-height:1.5}
+.bank-statement-modal .owner-payment-review small {overflow-wrap:anywhere}

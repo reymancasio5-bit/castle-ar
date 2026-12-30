@@ -9,6 +9,8 @@ export interface BankDeposit {
  sourceDescription?: string;
  propertyReference?: string;
  serviceMonth?: string;
+ /** Explicit allocation labels from a bank spreadsheet, distinct from a parsed memo. */
+ statementTarget?: {property:string; month:string; issue?:string};
  account: string;
  accountIdentity?: string;
  currency?: 'CAD' | 'USD';

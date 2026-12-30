@@ -21,18 +21,16 @@ export default function UserSettings({ preferences, managers, onSave, onCancel }
 
   return <form className="user-settings" onSubmit={event => { event.preventDefault(); onSave({ ...draft }); }}>
     <div className="settings-content">
-      <p className="settings-intro">Personal to this browser. These preferences change your view of the shared records.</p>
+      <p className="settings-intro">These preferences apply only to this browser.</p>
 
       <fieldset className="settings-section">
         <legend>Your Workspace</legend>
-        <p className="settings-section-help">These defaults apply when you open the app or save your preferences. You can still switch pages and filters as you work.</p>
 
         <div className="settings-field">
           <div className="settings-field-copy">
             <label htmlFor={`${id}-view`}>Opening Page</label>
-            <p id={`${id}-view-help`}>Start with your overview, property records, or payment reconciliation.</p>
           </div>
-          <select id={`${id}-view`} value={draft.defaultView} aria-describedby={`${id}-view-help`} onChange={event => update('defaultView', event.target.value as Preferences['defaultView'])}>
+          <select id={`${id}-view`} value={draft.defaultView} onChange={event => update('defaultView', event.target.value as Preferences['defaultView'])}>
             <option value="overview">Overview</option>
             <option value="properties">Follow-Ups</option>
             <option value="reconciliation">Reconciliation</option><option value="managers">Account Managers</option><option value="listings">Listings</option>
@@ -43,7 +41,7 @@ export default function UserSettings({ preferences, managers, onSave, onCancel }
         <div className="settings-field">
           <div className="settings-field-copy">
             <label htmlFor={`${id}-manager`}>Default Manager/Team</label>
-            <p id={`${id}-manager-help`}>Start with records assigned to this manager. This filter does not change anyone’s access.</p>
+            <p id={`${id}-manager-help`}>Filtering leaves access permissions unchanged.</p>
           </div>
           <select id={`${id}-manager`} value={draft.defaultManager} aria-describedby={`${id}-manager-help`} onChange={event => update('defaultManager', event.target.value)}>
             <option value="all">All Managers</option>
@@ -55,9 +53,8 @@ export default function UserSettings({ preferences, managers, onSave, onCancel }
         <div className="settings-field">
           <div className="settings-field-copy">
             <label htmlFor={`${id}-status`}>Default Record Filter</label>
-            <p id={`${id}-status-help`}>Choose which properties are shown by default in your records list.</p>
           </div>
-          <select id={`${id}-status`} value={draft.defaultStatus} aria-describedby={`${id}-status-help`} onChange={event => update('defaultStatus', event.target.value as Preferences['defaultStatus'])}>
+          <select id={`${id}-status`} value={draft.defaultStatus} onChange={event => update('defaultStatus', event.target.value as Preferences['defaultStatus'])}>
             <option value="all">All Statuses</option>
             <option value="outstanding">Outstanding</option>
             <option value="paid">Paid</option>
@@ -72,9 +69,8 @@ export default function UserSettings({ preferences, managers, onSave, onCancel }
         <div className="settings-field">
           <div className="settings-field-copy">
             <label htmlFor={`${id}-density`}>Table Spacing</label>
-            <p id={`${id}-density-help`}>Use more room between rows, or fit more table rows on wider screens.</p>
           </div>
-          <select id={`${id}-density`} value={draft.density} aria-describedby={`${id}-density-help`} onChange={event => update('density', event.target.value as Preferences['density'])}>
+          <select id={`${id}-density`} value={draft.density} onChange={event => update('density', event.target.value as Preferences['density'])}>
             <option value="comfortable">Comfortable</option>
             <option value="compact">Compact</option>
           </select>
@@ -83,7 +79,7 @@ export default function UserSettings({ preferences, managers, onSave, onCancel }
         <div className="settings-field">
           <div className="settings-field-copy">
             <label htmlFor={`${id}-date`}>Date Display</label>
-            <p id={`${id}-date-help`}>Payout dates in the payment register. Date entry keeps your browser’s format.</p>
+            <p id={`${id}-date-help`}>Date entry follows your browser’s format.</p>
           </div>
           <select id={`${id}-date`} value={draft.dateFormat} aria-describedby={`${id}-date-help`} onChange={event => update('dateFormat', event.target.value as Preferences['dateFormat'])}>
             <option value="friendly">Month name · Oct 28, 2026</option>

@@ -28,3 +28,4 @@ function Root(){
  return <ConfirmationProvider><App api={api} configured={valid}/><UploadProgress/></ConfirmationProvider>;
 }
 createRoot(document.getElementById('root')!).render(<React.StrictMode><Root/></React.StrictMode>);
+import './workspace.css';

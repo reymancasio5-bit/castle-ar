@@ -11,7 +11,7 @@ export default function BankReport({snapshot,monthId,onClose}:{snapshot:Snapshot
  const report=bankReport(month,all?null:selected);
  function download(){try{exportBankWorkbook(snapshot,monthId,all?null:selected);onClose();}catch(cause){setError(cause instanceof Error?cause.message:'Could not download report.');}}
  return <Dialog icon={FileDown} title="Download Bank Report" subtitle={month.label} onClose={onClose} className="bank-report-dialog"><div className="bank-report-content">
- <p>Export bank totals and the corresponding payments to Excel.</p>
+ <p>Export bank totals and payments to Excel.</p>
  <fieldset className="report-scope"><legend>Include Payments From</legend>
    <label className="bank-choice"><input type="radio" name="bank-report-scope" checked={all} onChange={()=>setAll(true)}/>All Banks</label>
    <label className="bank-choice"><input type="radio" name="bank-report-scope" checked={!all} onChange={()=>setAll(false)}/>Selected Banks</label>

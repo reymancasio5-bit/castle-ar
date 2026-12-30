@@ -256,24 +256,7 @@ body :is(.dialog,.import-modal) :is(button,summary,a,input[type=radio],input[typ
 .dialog .report-summary strong { color: var(--ink); }
 .dialog .report-summary p { margin-top: 4px; }
 .dialog .settings-actions { position: sticky; bottom: 0; z-index: 1; }
-.dialog .workflow-guide, .dialog .settings-content { padding-inline: var(--gutter); }
-.dialog .workflow-steps { list-style: none; padding: 0; counter-reset: task; }
-.dialog .workflow-steps > li { position: relative; counter-increment: task; padding-left: 42px; }
-.dialog .workflow-steps > li::before {
-  content: counter(task);
-  position: absolute;
-  left: 0;
-  top: -2px;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: #e2f2eb;
-  color: var(--accent);
-  font-weight: 700;
-}
-.dialog .workflow-details dt { color: var(--accent); }
+.dialog .settings-content { padding-inline: var(--gutter); }
 .dialog.am-delete-dialog .dialog-symbol, .confirmation-dialog[data-destructive="true"] .import-header-icon {
   background: #ffefec;
   color: #b43e34;
@@ -309,7 +292,6 @@ body :is(.dialog,.import-modal) :is(button,summary,a,input[type=radio],input[typ
   .dialog, dialog.import-modal { --gutter: 16px; }
   .dialog .dialog-header p, .import-modal .import-header p { font-size: 12px; }
   .dialog .dialog-symbol, .import-modal:not(.confirmation-dialog) .import-header-icon { display: none; }
-  .dialog .workflow-steps > li { padding-left: 34px; }
   .dialog .workflow-details > div { grid-template-columns: 1fr; gap: 0; }
   .dialog .drawer-footer-actions > .button { padding-inline: 9px; }
   .dialog .drawer-footer-actions .danger { margin-right: auto; }

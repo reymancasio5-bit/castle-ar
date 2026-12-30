@@ -2,9 +2,11 @@ import {buildBulkImportPreview,type BulkImportEntry} from './bulk-import.ts';
 import {normalizePropertyName} from './import.ts';
 import {isAirbnbSheet} from './property-import.ts';
 import {netBalance,parseMoney} from './domain.ts';
-import type {Change,Month,OwnerAllocation,Payment,Property,Snapshot,StoredOwnerAllocation} from './types.ts';
-import {firstReportingMonth,ownerBankNames,ownerKey,ownerTransferAllocated,ownerTransferOperationApplied} from './owners.ts';
+import type {Change,Month,OwnerAllocation,Payment,Property,PropertyOwner,Snapshot,StoredOwnerAllocation} from './types.ts';
+import {applyOwnerChange,firstReportingMonth,ownerBankNames,ownerKey,ownerTransferAllocated,ownerTransferOperationApplied,prepareOwnerTransfer} from './owners.ts';
 import {compatibleAccountIdentity,payoutAccount,sameBankReference,snapshotAccountDirectory,validSourceAccount} from './bank-account.ts';
+import type {BankDeposit} from './bank-statement.ts';
+import {statementMatches} from './statement-target.ts';
 import {runProgress,type ReportProgress} from './operation-progress.ts';
 
 export class ImportReviewRequired extends Error {
@@ -83,7 +85,105 @@ function ownerAllocationContext(snapshot:Snapshot,ownerId:string):string{
   .map(p=>JSON.stringify([m.id,m.month,ownerKey(p.name),netBalance(p)]))).sort();
  return JSON.stringify([owner.active,ownerBankNames(owner.bankName).map(ownerKey).sort(),[...mapped].sort(),balances]);
 }
-export function prepareFreshBankImport(original:Snapshot,changes:Change[],latest:Snapshot):Change[]{
+type ProfileChange = Extract<Change,{kind:'saveOwner'}>;
+type TransferChange = Extract<Change,{kind:'importOwnerTransfer'}>;
+const profileSignature = (owner?:PropertyOwner) => owner && JSON.stringify([
+  owner.name, owner.active, owner.email, owner.notes, owner.bankName, owner.propertyNames
+]);
+
+// A new unit or a second month tab can invalidate a unique match without changing
+// the selected property's balance. Recheck the original file text, not just the ID.
+function checkStatementTargets(original:Snapshot, latest:Snapshot, deposits:BankDeposit[], changes:Change[], pending:Change[]) {
+  if (!deposits.some(d=>d.statementTarget)) return;
+  const before=statementMatches(deposits,original.months,original.owners??[]);
+  const after=statementMatches(deposits,latest.months,latest.owners??[]);
+  for (const [deposit,match] of before) {
+    if (match.issue || !match.target || !match.owner) continue;
+    if (!pending.some(c=>c.kind==='importOwnerTransfer' && sameBankReference(c,deposit))) continue;
+    const targetId=match.target.id;
+    if (!changes.some(c=>c.kind==='importOwnerTransfer' && sameBankReference(c,deposit) &&
+        c.allocations.some(a=>a.propertyId===targetId))) continue;
+    const fresh=after.get(deposit);
+    if (!fresh?.target || !fresh.owner || fresh.issue || fresh.target.monthId!==match.target.monthId ||
+        ownerKey(fresh.target.name)!==ownerKey(match.target.name) ||
+        (match.suggestion?.create ? !fresh.suggestion?.create : fresh.owner.id!==match.owner.id))
+      throw new BankImportReviewRequired(latest);
+  }
+}
+
+/** Only a pending, reviewed transfer can introduce a statement name or property mapping.
+ * Keep these writes in the same batch as the receipt. A replay must never save a profile alone.
+ */
+function prepareBankProfiles(original:Snapshot, latest:Snapshot, changes:Change[], pending:Change[]) {
+  const proposals = changes.filter((c):c is ProfileChange=>c.kind==='saveOwner');
+  if (!proposals.length) return pending;
+  const fail = ():never=>{throw new BankImportReviewRequired(latest);};
+  if (original.ownerSchema!==1 || latest.ownerSchema!==1 || !original.owners || !latest.owners) return fail();
+  const transfers = pending.filter((c):c is TransferChange=>c.kind==='importOwnerTransfer');
+  const working = {...latest, owners:[...latest.owners]};
+  const profiles:ProfileChange[] = [];
+  const seen = new Set<string>();
+  for (const proposal of proposals) {
+    const {owner} = proposal;
+    if (seen.has(owner.id) || !changes.some(c=>c.kind==='importOwnerTransfer' && c.ownerId===owner.id)) return fail();
+    seen.add(owner.id);
+    const receipts = transfers.filter(c=>c.ownerId===owner.id);
+    if (!receipts.length) continue; // Every associated transfer was already applied.
+    const before = original.owners.find(o=>o.id===owner.id);
+    const current = latest.owners.find(o=>o.id===owner.id);
+    // A profile write replaces the complete row. Never replay a stale email, note or mapping.
+    if (!owner.active || profileSignature(before)!==profileSignature(current)) return fail();
+    const previousNames = before ? ownerBankNames(before.bankName) : [];
+    const previousProperties = before?.propertyNames ?? [];
+    const names = ownerBankNames(owner.bankName);
+    if (before) {
+      if (!before.active || owner.name!==before.name || owner.email!==before.email || owner.notes!==before.notes ||
+          previousNames.some(name=>!names.includes(name)) ||
+          previousProperties.some(name=>!owner.propertyNames.includes(name))) return fail();
+    } else if (!owner.id.startsWith('bank-') || owner.email || owner.notes || names.length!==1 ||
+               ownerKey(owner.name)!==ownerKey(names[0])) return fail();
+
+    const addedNames = names.filter(name=>!previousNames.includes(name));
+    const addedProperties = owner.propertyNames.filter(name=>!previousProperties.includes(name));
+    if (!addedNames.length && !addedProperties.length) return fail();
+    if (before && addedNames.length && (original.ownerBankNamesSchema!==1 || latest.ownerBankNamesSchema!==1)) return fail();
+    const targets = new Set<string>(), senders = new Set<string>();
+    for (const receipt of receipts) {
+      for (const allocation of receipt.allocations) {
+        if (allocation.priorPeriod!==undefined) continue;
+        const monthId = allocation.monthId ?? receipt.monthId;
+        if (monthId!==receipt.monthId && (original.ownerAllocationSchema!==1 || latest.ownerAllocationSchema!==1)) return fail();
+        const month = latest.months.find(m=>m.id===monthId);
+        const property = month?.properties.find(p=>p.id===allocation.propertyId);
+        if (!month || !property || property.bundleOnly || original.months.find(m=>m.id===monthId)?.month!==month.month) return fail();
+        // A sender and an address that are both new to a profile must be linked
+        // to it by the owner's exact display name.
+        if (before && ownerKey(before.name)!==ownerKey(receipt.bankName) &&
+            !previousNames.some(name=>ownerKey(name)===ownerKey(receipt.bankName)) &&
+            !previousProperties.some(name=>ownerKey(name)===ownerKey(property.name))) return fail();
+        targets.add(ownerKey(property.name));
+        senders.add(ownerKey(receipt.bankName));
+      }
+    }
+    if (addedNames.some(name=>!senders.has(ownerKey(name))) ||
+        addedProperties.some(name=>!targets.has(ownerKey(name)))) return fail();
+    // Include inactive owners and earlier proposals. The backend enforces unique bank names,
+    // but a property can otherwise be inadvertently assigned to two different owners.
+    for (const other of [...original.owners,...working.owners]) {
+      if (other.id===owner.id) continue;
+      if (other.propertyNames.some(name=>targets.has(ownerKey(name))) ||
+          [other.name,...ownerBankNames(other.bankName)].some(name=>senders.has(ownerKey(name)))) return fail();
+    }
+    try {
+      applyOwnerChange(working,proposal);
+      for (const receipt of receipts) prepareOwnerTransfer(working,receipt,pending);
+    } catch { return fail(); }
+    profiles.push(proposal);
+  }
+  if (profiles.length+pending.length>500) throw new Error('Import fewer deposits. The batch exceeds 500 payment and owner changes.');
+  return [...profiles,...pending];
+}
+export function prepareFreshBankImport(original:Snapshot,changes:Change[],latest:Snapshot,deposits:BankDeposit[]=[]):Change[]{
   if(latest.bankReceiptSchema!==1||!Array.isArray(latest.bankReceipts)||original.bankReceiptSchema!==1||!Array.isArray(original.bankReceipts))throw new Error('Deploy the updated bank receipt backend before importing statements.');
   const sources=changes.flatMap<{account:string;accountIdentity?:string;currency?:string}>(c=>c.kind==='reconcileBank'?[{account:c.account,...c.receipt}]:c.kind==='importOwnerTransfer'?[c]:[]);
   if(sources.some(c=>c.accountIdentity?.length===4)&&(latest.bankAccountSuffixSchema!==1||original.bankAccountSuffixSchema!==1))throw new Error('Deploy the updated Apps Script backend before importing accounts using the last four digits.');
@@ -98,6 +198,7 @@ export function prepareFreshBankImport(original:Snapshot,changes:Change[],latest
   if(accounts.size&&bankContext(original,accounts)!==bankContext(latest,accounts))return fail();
   const results:Change[]=[],reviewedOwners=new Set<string>();
   for(const change of changes){
+    if(change.kind==='saveOwner')continue; // Validated after duplicate receipts have been removed.
     if(change.kind==='reconcileBank'){
       if(!change.receipt||!validSourceAccount(change.account,change.receipt.accountIdentity)||!change.receipt.reference.trim()||!change.receipt.currency)return fail();
       const before=original.months.flatMap(m=>m.properties).find(p=>p.payments.some(row=>row.id===change.paymentId));
@@ -150,7 +251,8 @@ export function prepareFreshBankImport(original:Snapshot,changes:Change[],latest
       results.push({...change,allocations});
     }else throw new Error('Unsupported bank import change.');
   }
-  return results;
+  checkStatementTargets(original,latest,deposits,changes,results);
+  return prepareBankProfiles(original,latest,changes,results);
 }
 /** Preserve entered allocation amounts when unrelated row insertions move properties. */
 export function remapBankAllocationDrafts(original:Snapshot,latest:Snapshot,drafts:Record<number,Record<string,string>>):Record<number,Record<string,string>>{

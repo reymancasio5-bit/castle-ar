@@ -3,9 +3,10 @@ import type {BankReceipt,Change,Month,OwnerChange,OwnerTransfer,PriorPeriodAlloc
 import type {BankDeposit} from './bank-statement.ts';
 import {balance,parseMoney} from './domain.ts';
 
-export const ownerKey=(value:string)=>value.trim().replace(/\s+/g,' ').toLowerCase();
-export const ownerBankNames=(value:string)=>value.split(/\r?\n/).map(name=>name.trim()).filter(Boolean);
-export function ownerDepositSkipped(row:{duplicate:boolean;allocations:unknown[];owner?:PropertyOwner},choice?:boolean){
+import {ownerBankNames, ownerKey, statementMatches} from './statement-target.ts';
+export {ownerBankNames, ownerKey} from './statement-target.ts';
+export function ownerDepositSkipped(row:{duplicate:boolean;allocations:unknown[];owner?:PropertyOwner;recordedPaymentId?:string},choice?:boolean){
+ if(row.recordedPaymentId)return false;
  return row.duplicate||(choice??(!row.owner?.active||!row.allocations.length));
 }
 function cleanBankNames(value:string){
@@ -182,21 +183,23 @@ export function matchOwnerDeposits(deposits:BankDeposit[],month:Month,owners:Pro
  for(const p of [...receipts,...deposits.filter(d=>d.kind!=='owner')]){const key=transferKey(p.account,p.reference),list=platforms.get(key)??[];list.push(p);platforms.set(key,list);}
  const signatures=new Map<string,string>(),conflicts=new Set<string>();
  for(const d of deposits.filter(d=>d.kind==='owner'&&d.reference)){
-  const key=directory.key(d.account,d.accountIdentity,d.reference),signature=JSON.stringify([d.currency,d.date,d.amountCents,ownerKey(d.ownerName??''),d.propertyReference??'',d.serviceMonth??'']);
+  const key=directory.key(d.account,d.accountIdentity,d.reference),signature=JSON.stringify([d.currency,d.date,d.amountCents,ownerKey(d.ownerName??''),d.propertyReference??'',d.serviceMonth??'',d.statementTarget??null]);
   if(signatures.has(key)&&signatures.get(key)!==signature)conflicts.add(key);else signatures.set(key,signature);
  }
+ const targets=statementMatches(deposits,allocationMonths,owners);
  const byName=new Map<string,PropertyOwner[]>();
  for(const owner of owners)for(const name of ownerBankNames(owner.bankName)){const key=ownerKey(name),matches=byName.get(key)??[];matches.push(owner);byName.set(key,matches);}
  const propertiesByOwner=new Map<string,Array<Month['properties'][number]&{monthId:string;monthLabel:string;monthKey:string}>>();
  const outstanding=new Map(allocationMonths.flatMap(m=>m.properties.map(p=>[p.id,balance(p)] as const)));
  return deposits.filter(d=>d.kind==='owner').map(deposit=>{
   const candidates=byName.get(ownerKey(deposit.ownerName??''))??[];
-  const owner=candidates.length===1?candidates[0]:undefined;
-  if(owner&&!propertiesByOwner.has(owner.id)){
+  const structured=targets.get(deposit);
+  const owner=structured?.owner??(candidates.length===1?candidates[0]:undefined);
+  if(owner&&!structured?.suggestion&&!propertiesByOwner.has(owner.id)){
    const names=new Set(owner.propertyNames.map(ownerKey));
    propertiesByOwner.set(owner.id,allocationMonths.flatMap(m=>m.properties.filter(p=>!p.bundleOnly&&names.has(ownerKey(p.name))).map(p=>({...p,monthId:m.id,monthLabel:m.label,monthKey:m.month}))));
   }
-  const properties=owner?propertiesByOwner.get(owner.id)!:[];
+  const properties=structured?.suggestion && structured.target ? [structured.target] : owner?propertiesByOwner.get(owner.id)!:[];
   const key=directory.key(deposit.account,deposit.accountIdentity,deposit.reference),suffixKey=transferKey(deposit.account,deposit.reference);
   const aliases=stored.get(suffixKey)?.filter(t=>sameBankReference(t,deposit))??[],previous=aliases[0];
   const ambiguous=directory.ambiguous(deposit.account,deposit.accountIdentity)||aliases.length>1||aliases.some(t=>directory.ambiguous(t.account,t.accountIdentity));
@@ -209,12 +212,31 @@ export function matchOwnerDeposits(deposits:BankDeposit[],month:Month,owners:Pro
   if(deposit.reference)seen.add(key);
   const allocations:{propertyId:string;amountCents:number}[]=[];
   let status='Needs manual allocation';
+  let recordedPaymentId:string|undefined;
   if(ambiguous)status='Ambiguous bank account: multiple accounts share these last four digits';
   else if(conflicts.has(key))status='Conflicting repeated reference — skip and verify statement';
   else if(duplicate)status='Already imported or repeated reference';
   else if(!deposit.reference)status='Missing transaction reference — skip';
+  else if(structured?.issue)status=structured.issue;
+  else if(structured?.recordedPaymentId&&!previous){
+   recordedPaymentId=structured.recordedPaymentId;
+   status='Already Recorded';
+  }
   else if(!owner)status=candidates.length?'Ambiguous owner name':'Unknown owner';
   else if(!owner.active)status='Inactive owner — manual review';
+  else if(structured?.target){
+   const target=structured.target;
+   const due=outstanding.get(target.id)??0;
+   if(!validSourceAccount(deposit.account,deposit.accountIdentity)||!deposit.currency)status='Confirm the statement account and currency.';
+   else if(partial)status='Review the remaining credit on this existing receipt.';
+   else if(due<=0)status='No balance left for this property and month. Check earlier payments.';
+   else if(!positive(remainingCents)||remainingCents>due)status='Deposit exceeds the referenced balance. Review the split.';
+   else {
+    allocations.push({propertyId:target.id,amountCents:remainingCents});
+    outstanding.set(target.id,due-remainingCents);
+    status='Matched By Property And Month';
+   }
+  }
   else if(deposit.propertyReference){
    const hinted=properties.filter(p=>addressKey(p.name)===addressKey(deposit.propertyReference!)&&(deposit.serviceMonth?p.monthKey===deposit.serviceMonth:p.monthId===month.id));
    if(hinted.length===1&&positive(remainingCents)&&outstanding.get(hinted[0].id)===remainingCents){
@@ -232,6 +254,7 @@ export function matchOwnerDeposits(deposits:BankDeposit[],month:Month,owners:Pro
    for(const allocation of allocations)outstanding.set(allocation.propertyId,0);
   }
   if(partial&&!duplicate)status=`Partially allocated receipt — ${status==='Ready'?'remaining balance ready':status.toLowerCase()}`;
-  return {deposit,owner,properties,allocations,status,duplicate,remainingCents,previouslyAllocatedCents,existingTransferId};
+  return {deposit,owner,properties,allocations,status,duplicate,remainingCents,previouslyAllocatedCents,existingTransferId,
+   target:structured?.target,suggestion:structured?.suggestion,recordedPaymentId};
  });
 }

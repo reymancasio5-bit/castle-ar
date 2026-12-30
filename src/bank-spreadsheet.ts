@@ -6,7 +6,7 @@ import { parseMoney } from './domain.ts';
 import { extractRbcOwnerReference } from './rbc-reference.ts';
 import { payoutReferences, wellsAirbnbReferences } from './bank-transaction-reference.ts';
 
-export interface BankColumnMapping { headerRow: number; date: number; description: number; amount: number; account?: number; description2?: number; debit?: number; reference?: number; status?: number }
+export interface BankColumnMapping { headerRow: number; date: number; description: number; amount: number; account?: number; description2?: number; debit?: number; reference?: number; status?: number; property?:number; reportingMonth?:number }
 export interface BankSpreadsheetOptions { account?: string; mapping?: BankColumnMapping; currency?: BankCurrency }
 const aliases = {
  account: ['account number','account','account no','account no.','account #'],
@@ -27,6 +27,18 @@ const populated = (cell: ImportCell | undefined) => Boolean(text(cell).trim()) |
 const blank = (row: ImportCell[]) => !row.some(populated);
 const headingCurrency = (heading: string): BankCurrency | undefined => heading === 'cad$' ? 'CAD' : heading === 'usd$' ? 'USD' : undefined;
 const currencyHeadings = ['currency','currency code','currencycode','transaction currency','account currency'];
+
+// These are allocation instructions supplied by the file. Only explicit headings
+// qualify. A suggested column or the transaction date must never supply a target.
+function targetColumns(headings:ImportCell[]) {
+ const property:number[]=[],reportingMonth:number[]=[];
+ for(const [index,cell] of headings.entries()){
+  const label=header(cell);
+  if(['property','property name','listing','listing name'].includes(label))property.push(index);
+  if(['reporting month','service month'].includes(label))reportingMonth.push(index);
+ }
+ return {property,reportingMonth};
+}
 
 export class AmbiguousBankColumnsError extends Error {}
 
@@ -50,6 +62,9 @@ function inspectBankColumns(sheet: ImportSheet, headerRow: number): { mapping: B
   if (matches.length === 1) mapping[key] = matches[0];
   if (matches.length > 1) ambiguity ??= `Ambiguous ${key} columns. Export a worksheet with one heading for this field.`;
  }
+ const targets=targetColumns(sheet.rows[headerRow]??[]);
+ if(targets.property.length===1)mapping.property=targets.property[0];
+ if(targets.reportingMonth.length===1)mapping.reportingMonth=targets.reportingMonth[0];
  return {mapping,ambiguity};
 }
 
@@ -113,7 +128,7 @@ function bankSheetCurrency(sheet:ImportSheet,mapping:BankColumnMapping): {curren
 export function validateBankColumnMapping(sheet: ImportSheet, proposal: unknown): BankColumnMapping {
  if (!proposal || typeof proposal !== 'object' || Array.isArray(proposal)) throw new Error('Invalid bank mapping.');
  const raw = proposal as Record<string, unknown>;
- if (Object.keys(raw).some(key => key !== 'headerRow' && !keys.includes(key as keyof typeof aliases))) throw new Error('Unexpected bank mapping fields.');
+ if (Object.keys(raw).some(key => key !== 'headerRow' && key !== 'property' && key !== 'reportingMonth' && !keys.includes(key as keyof typeof aliases))) throw new Error('Unexpected bank mapping fields.');
  if (typeof raw.headerRow !== 'number' || !Number.isInteger(raw.headerRow) || raw.headerRow < 0 || raw.headerRow >= sheet.rows.length - 1) {
   throw new Error('Select a bank mapping header row above the transactions.');
  }
@@ -152,6 +167,12 @@ export function validateBankColumnMapping(sheet: ImportSheet, proposal: unknown)
  for (const key of keys) {
   const column = detected[key];
   if (column !== undefined && column >= 0 && mapping[key] !== column) throw new Error(`Bank mapping conflicts with the recognized ${key} column.`);
+ }
+ const targets=targetColumns(headings);
+ for(const key of ['property','reportingMonth'] as const){
+  if((raw[key]!=null && raw[key]!==detected[key]) || targets[key].some(i=>used.has(i)))
+   throw new Error('Bank mapping cannot change the property or reporting month columns.');
+  if (detected[key]!==undefined) mapping[key]=detected[key];
  }
  const currency = bankSheetCurrency(sheet,mapping);
  if (currency.issue) throw new AmbiguousBankColumnsError(currency.issue);
@@ -210,6 +231,41 @@ function transactionDate(value: unknown): string {
  return date;
 }
 
+const monthNames=['january','february','march','april','may','june','july','august','september','october','november','december'];
+function reportingMonth(cell:ImportCell|undefined):string|undefined {
+ const value=cell?.value;
+ if (typeof value==='string'){
+  const raw=value.trim().toLowerCase();
+  if(/^(?:19|[2-9]\d)\d{2}-(?:0[1-9]|1[0-2])$/.test(raw))return raw;
+  const numeric=/^(0?[1-9]|1[0-2])\/((?:19|[2-9]\d)\d{2})$/.exec(raw);
+  if(numeric)return numeric[2]+'-'+numeric[1].padStart(2,'0');
+  const named=/^([a-z]+)\.?(?:,\s*|\s+)((?:19|[2-9]\d)\d{2})$/.exec(raw);
+  if(named){
+   const label=named[1]==='sept'?'sep':named[1];
+   const index=monthNames.findIndex(name=>label===name || label===name.slice(0,3));
+   if(index>=0)return named[2]+'-'+String(index+1).padStart(2,'0');
+  }
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(raw))return;
+ } else if(!(value instanceof Date) && !(typeof value==='number' && (cell?.isDate || value>=10000 && value<100000)))return;
+ try { return transactionDate(value).slice(0,7); } catch { return; }
+}
+
+function ownerTarget(headings:ImportCell[],columns:ReturnType<typeof targetColumns>,row:ImportCell[]) {
+ const {property,reportingMonth:period}=columns;
+ if(!property.length&&!period.length)return {};
+ const propertyCell=row[property[0]],monthCell=row[period[0]];
+ const label=(cell:ImportCell|undefined)=>typeof cell?.value==='string'?cell.value.trim():(cell?.formatted??text(cell)).trim();
+ const statementTarget:NonNullable<BankDeposit['statementTarget']>={property:label(propertyCell),month:label(monthCell)};
+ const propertyReference=bankIdentifier(propertyCell);
+ const serviceMonth=reportingMonth(monthCell);
+ if(property.length>1 || period.length>1)statementTarget.issue='More than one property or reporting month column was found. Review the source row.';
+ else if([...property,...period].some(i=>unsafe(headings[i])||unsafe(row[i])))statementTarget.issue='The property and reporting month must be plain values. Check the source row.';
+ else if(!propertyReference || propertyCell?.isDate)statementTarget.issue='The property is missing or unreadable. Check the source row.';
+ else if(!serviceMonth)statementTarget.issue='The reporting month is missing or invalid. Include a month and a four-digit year.';
+ else return {statementTarget,propertyReference,serviceMonth};
+ return {statementTarget};
+}
+
 function readAmount(cell: ImportCell | undefined): {cents: number | null;issue?: string} {
  try {
   const value = cell?.value;
@@ -266,6 +322,7 @@ export function parseBankSpreadsheet(sheets: ImportSheet[], source: string, opti
   try { mapping = validateBankColumnMapping(sheet, options.mapping ?? detectBankColumns(sheet)); }
   catch (error) { throw new Error(`${location}: ${error instanceof Error ? error.message : 'Invalid bank mapping.'}`); }
   const {headerRow} = mapping;
+  const targets=targetColumns(sheet.rows[headerRow]);
   const columns = keys.flatMap(key => mapping[key] === undefined ? [] : [mapping[key]]);
   const sourceCurrency = bankSheetCurrency(sheet,mapping);
   if (options.currency !== undefined && options.currency !== 'CAD' && options.currency !== 'USD') {
@@ -348,7 +405,7 @@ export function parseBankSpreadsheet(sheets: ImportSheet[], source: string, opti
      deposits.push({...evidence,platform:'Airbnb',reference});
     } else if (owner) {
      const {ownerName,reference} = extractRbcOwnerReference(owner[1]);
-     deposits.push({...evidence,kind:'owner',ownerName,reference:checkedReference(explicitReference,reference)});
+     deposits.push({...evidence,kind:'owner',ownerName,reference:checkedReference(explicitReference,reference),...ownerTarget(sheet.rows[headerRow],targets,row)});
     } else if (zelle) {
      const match = classifiedText.match(/^ZELLE\s+FROM\s+(.+?)\s+ON\s+\d{1,2}\/\d{1,2}\s+REF\s*#\s*([A-Za-z0-9]+)(?:\s+(.*))?$/i);
      if (!match) throw new Error('Incoming Zelle payment has an unreadable sender or reference.');
