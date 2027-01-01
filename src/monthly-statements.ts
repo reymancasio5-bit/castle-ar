@@ -2,7 +2,7 @@ import type {BankDeposit} from './bank-statement.ts';
 import type {Month,Snapshot} from './types.ts';
 import {balance} from './domain.ts';
 import {sameBankReference,validSourceAccount} from './bank-account.ts';
-import {ownerBankNames,ownerKey,statementAddress,sameStatementProperty} from './statement-target.ts';
+import {ownerBankNames,ownerKey,statementAddress,statementArea,sameStatementProperty} from './statement-target.ts';
 import {exactOwnerSplit} from './owner-split.ts';
 
 export interface MonthlyStatement {
@@ -48,8 +48,9 @@ function sameName(sender:string,preferred:string){
 }
 
 function currencyFor(property:string){
- if(/^(?:USMyr|USNash)\b|^\d+ Pit Crew Dr\b/i.test(property))return 'USD';
- if(/^(?:tor|mtl|lonq|bro|gat|grg|rhl|sur|rmd|mar|nia|bar|mac|ott|van|has|pic|cham|inn|ptp|bur|wat|mis|nwm|oak|osh|smlm|pen|kit|rlh|aur|stc|ajx)\s*\d/i.test(property))return 'CAD';
+ const area=statementArea(property.replace(/^([a-z]+)(?=\d)/i,'$1 '));
+ if(area==='usmyr'||area==='usnash'||/^(?:USMyr|USNash)\b/i.test(property)||/^\d+ Pit Crew Dr(?:ive)?\b/i.test(property))return 'USD';
+ if(area)return 'CAD';
 }
 
 // An abbreviated bank memo may omit the final street type, never the unit.
@@ -71,12 +72,16 @@ function memoMatches(hint:string,record:MonthlyStatement,sender:string){
 function memoNumbers(memo:string){
  const cleaned=memo.replace(/\b\d{1,2}\/(?:\d{1,2}\/)?20\d{2}\b/g,' ')
   .replace(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[.\s]+20\d\d\b/gi,' ');
- const houses:string[]=[],shares=new Map<string,number>();
- for(const token of cleaned.matchAll(/\$\s*([\d,]+(?:\.\d{1,2})?)|\b(\d{3,6})\b/g)){
-  if(token[2])houses.push(token[2]);
+ const houses:string[]=[],shares=new Map<string,number>(),areas=new Map<string,Set<string>>();
+ for(const token of cleaned.matchAll(/\$\s*([\d,]+(?:\.\d{1,2})?)|\b(?:[A-Za-zÀ-ÿ]+\s+)?(\d{3,6})\b/g)){
+  if(token[2]){
+   houses.push(token[2]);
+   const area=statementArea(token[0]);
+   if(area)areas.set(token[2],(areas.get(token[2])??new Set<string>()).add(area));
+  }
   else if(houses.length)shares.set(houses.at(-1)!,Math.round(Number(token[1].replace(/,/g,''))*100));
  }
- return {houses:[...new Set(houses)],shares};
+ return {houses:[...new Set(houses)],shares,areas};
 }
 
 function byKey<T>(rows:T[],key:(row:T)=>string){
@@ -130,7 +135,7 @@ export function mapMonthlyDeposits(deposits:BankDeposit[],month:Month,snapshot:S
   }else if(d.description&&/^zelle from\b/i.test(d.sourceDescription??'')){
    // Some memos name two or more listings and a single total. Restrict a
    // number-only hint to one owner and one unique listing per house number.
-   const {houses:numbers,shares}=memoNumbers(d.description);
+   const {houses:numbers,shares,areas}=memoNumbers(d.description);
    if(numbers.length){
     const groups=byKey(compatible.filter(r=>r.owner),r=>ownerKey(r.owner));
     const sets=[...groups.values()].map(group=>numbers.map(n=>group.filter(r=>statementAddress(r.property).startsWith(n+' '))))
@@ -138,6 +143,10 @@ export function mapMonthlyDeposits(deposits:BankDeposit[],month:Month,snapshot:S
      .filter(set=>set.reduce((sum,r)=>sum+r.payToCastleCents,0)===d.amountCents);
     if(sets.length!==1)return issues(d,'The listed properties do not have one exact statement total.');
     candidates=sets[0];
+    if(candidates.some((r,i)=>{
+     const tags=areas.get(numbers[i]);
+     return tags&&(tags.size!==1||!tags.has(statementArea(r.property)??''));
+    }))return issues(d,'Check the city and property numbers in the bank memo.');
     if(shares.size&&(shares.size!==numbers.length||candidates.some((r,i)=>r.payToCastleCents!==shares.get(numbers[i]))))
      return issues(d,'Check the amounts listed in the bank memo against each property.');
     if(known.length&&candidates.some(r=>!forSender.includes(r)))return issues(d,'The listed properties conflict with the saved sender.');
@@ -165,6 +174,10 @@ export function mapMonthlyDeposits(deposits:BankDeposit[],month:Month,snapshot:S
    if(!matches.some(p=>sameStatementProperty(p.name,record.property)))return issues(d,'This monthly statement has no property in the selected AR tab.',record.property);
    if(matches.length!==1||records.get(key)?.length!==1)return issues(d,'Several records share this address. Check the unit and month.',record.property);
    const property=matches[0];
+   // A bare street in one directory cannot erase a city supplied by the bank.
+   const area=statementArea(d.propertyReference??'');
+   if(area&&area!==(statementArea(record.property)??statementArea(property.name)))
+    return issues(d,'Check the city in the bank memo against the selected property.',record.property);
    if(currencyFor(property.name)&&currencyFor(property.name)!==d.currency)return issues(d,'Check the statement currency for this property.',record.property);
    if(balance(property)!==record.payToCastleCents){
     // Preserve manual-payment recognition for the existing zero-balance path.

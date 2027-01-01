@@ -39,6 +39,9 @@ test('joined streets and repeated sender names leave an exact address while pres
  for(const [memo,property] of [
    ['1234SPEEDWAY','1234 SPEEDWAY'],
    ['540 Lawn Court Jane Doe','540 Lawn Court'],
+   ['Fee for USNash 540 Lawn Court','USNash 540 Lawn Court'],
+   ['Mtl 540 Lawn Court','Mtl 540 Lawn Court'],
+   ['Montréal 540 Lawn Court','Montréal 540 Lawn Court'],
    ['540 Lawn Court Unit 2 Jane Doe','540 Lawn Court Unit 2'],
    ['540 Lawn Court Unit 2','540 Lawn Court Unit 2'],
    ['540 Lawn Court Other Household','540 Lawn Court Other Household'],

@@ -90,6 +90,24 @@ test('explicit addresses and currencies cannot cross cities, units, periods, or 
  assert.equal(review([{...source,reference:''}])[0].allocations.length,0);
 });
 
+test('a bank memo cannot override a conflicting city even when one directory omits the tag',()=>{
+ const tor=statement('Tor 123 Example Dr'),bare=statement('123 Example Dr');
+ const deposit:BankDeposit={...source,currency:'CAD',propertyReference:'Mtl 123 Example Dr'};
+ for(const [record,property] of [[tor,tor],[tor,bare],[bare,tor]]){
+  const result=review([deposit],[record],current([property]))[0];
+  assert.equal(result.allocations.length,0);
+ }
+ for(const propertyReference of ['Tor 123 Example','123 Example Dr']){
+  assert.equal(review([{...deposit,propertyReference}],[tor],current([tor]))[0].allocations.length,1);
+ }
+ const explicit={...deposit,statementTarget:{property:'Montréal 123 Example Dr',month:'October 2026'},propertyReference:'Montréal 123 Example Dr',serviceMonth:'2026-10'};
+ assert.equal(review([explicit],[bare],current([tor]))[0].allocations.length,0);
+ const numbered={...source,sourceDescription:'Zelle From Morgan Kim',description:'USNash 111 Oct'};
+ assert.equal(review([numbered])[0].allocations.length,0);
+ const usd=statement('1120 Pit Crew Drive');
+ assert.equal(review([{...source,currency:'CAD'}],[usd],current([usd]))[0].allocations.length,0);
+});
+
 test('a multi-address memo must agree down to each cent, including when a house number resembles a year',()=>{
  const a=statement('USMyr 2008 Bay Dr',4000),b=statement('USMyr 1500 Bay Dr',6000);
  const deposit={...source,amountCents:10000,sourceDescription:'Zelle From Morgan Kim on 11/04 Ref # AB123'};

@@ -14,11 +14,13 @@ const streetWords:Record<string,string> = {
   apartment:'unit', apt:'unit', suite:'unit', ste:'unit'
 };
 const address = (value:string) => ownerKey(value).normalize('NFKC')
+  .replace(/^montr[ée]al (?=\d)/,'mtl ').replace(/^toronto (?=\d)/,'tor ')
   .replace(/#/g,' unit ').replace(/[.,]/g,' ').replace(/\s+[-–—]\s+|[-–—](?=\s*(?:unit|apt|suite)\b)/g,' ')
   .replace(/[a-z]+/g,word=>Object.hasOwn(streetWords,word)?streetWords[word]:word)
   .replace(/\s+/g,' ').trim();
 const includesName = (names:string[],value:string) => names.some(name=>ownerKey(name)===ownerKey(value));
 export const statementAddress=(value:string)=>address(value).replace(area,'');
+export const statementArea=(value:string)=>address(value).match(area)?.[0].trim();
 export function sameStatementProperty(left:string,right:string){
  const a=address(left),b=address(right);
  return !!a&&!!b&&(a===b||a.replace(area,'')===b||a===b.replace(area,''));

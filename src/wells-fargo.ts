@@ -1,6 +1,7 @@
 import type {BankDeposit,BankImportExclusion,BankImportResult} from './bank-statement.ts';
 import {appendPdfLine,isoBankDate,readPdfCredit,startPdfTransaction,statementDate,statementIdentity,statementLines,statementMonths,validBankDate,verifyStatementCredits,type PdfTransaction} from './bank-pdf-transactions.ts';
 import {payoutReference,wellsAirbnbReference} from './bank-transaction-reference.ts';
+import {statementArea} from './statement-target.ts';
 
 const zelleIncoming = /^Zelle\s+From\b/i;
 const platformAirbnb = /^Airbnb\s+\d+\s+Airbnb\b/i;
@@ -113,6 +114,7 @@ export function zelleMemo(raw:string,date:string,sender=''){
   // Several house numbers identify a possible split. Keep all hints in the
   // original memo and avoid presenting the last address as a single target.
   const multiple=/\b\d+[A-Za-z]?\s+(?:(?:and|&)\s+)?\d+[A-Za-z]?\b/i.test(addressMemo) || (addressMemo.match(/\$/g)?.length??0)>1;
-  const propertyReference=multiple?undefined:addressMemo.match(/\b(?:Unit\s+)?(\d+[A-Za-z]?\s+(?!(?:Management|Service|Fee|Airbnb|Cohost|Extra)\b)[A-Za-z][A-Za-z0-9 .'-]*?)(?=\s+(?:Service|Management|Fee)\b|$)/i)?.[1]?.trim();
+  const match=multiple?undefined:addressMemo.match(/\b(?:[A-Za-zÀ-ÿ]+\s+)?(\d+[A-Za-z]?\s+(?!(?:Management|Service|Fee|Airbnb|Cohost|Extra)\b)[A-Za-z][A-Za-z0-9 .'-]*?)(?=\s+(?:Service|Management|Fee)\b|$)/i);
+  const propertyReference=match?(statementArea(match[0])?match[0]:match[1]).trim():undefined;
  return {description,propertyReference,serviceMonth};
 }
