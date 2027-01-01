@@ -122,7 +122,9 @@ function workflow(maintenance) {
     node('Castle Webhook', 'webhook', 2.1, [-540,0], {
       httpMethod: 'POST', path: 'castle-monthly-ar', responseMode: 'responseNode', options: {allowedOrigins: '*'}
     }, { webhookId: id(name + '-webhook') });
-    code('Castle Settings', [-300,0], read('lib/settings.js').replace('__CASTLE_SHEET_ID__', spreadsheetId));
+    code('Castle Settings', [-300,0], [
+      hashSource, read('lib/settings.js').replace('__CASTLE_SHEET_ID__', spreadsheetId)
+    ].join('\n'));
     node('Route', 'switch', 3.2, [0,0], {
       mode: 'expression', numberOutputs: 5, output: "={{ ['read','write','ask','respond','statements'].indexOf($json.route) }}"
     });

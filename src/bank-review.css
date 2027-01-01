@@ -164,3 +164,7 @@
 .bank-statement-modal .owner-payment-review .bank-memo summary {padding-block:8px}
 .bank-statement-modal .owner-payment-review .bank-memo p {margin:4px 0;line-height:1.5}
 .bank-statement-modal .owner-payment-review small {overflow-wrap:anywhere}
+.bank-statement-modal .bank-lookup-retry {display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;margin-top:12px}
+.bank-statement-modal .bank-lookup-retry label {display:grid;gap:5px;color:#503f1b;font-weight:600;font-size:13px;min-width:0;width:min(100%,340px)}
+.bank-statement-modal .bank-lookup-retry input {min-width:0;width:100%;padding:9px 12px;border:1px solid #c1ae82;border-radius:8px;background:white;color:#153a33;font:inherit}
+.bank-statement-modal .bank-lookup-retry input:focus-visible {outline:2px solid #17694d;outline-offset:2px}

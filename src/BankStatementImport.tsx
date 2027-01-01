@@ -25,6 +25,12 @@ import './bank-statement.css';
 import './bank-review.css';
 
 type FileFailure={source:string;message:string;excluded:boolean};
+function lookupIssue(error:unknown,enteredCode=false){
+ const code=error&&typeof error==='object'&&'code' in error?error.code:undefined;
+ if(code==='STATEMENT_ACCESS_REQUIRED'&&enteredCode)return 'CODE_REJECTED';
+ if(code==='STATEMENT_ACCESS_REQUIRED'||code==='BAD_REQUEST'||code==='AIRTABLE_UNAVAILABLE')return code;
+ return 'NETWORK';
+}
 const emptyResult=():BankImportResult=>({deposits:[],warnings:[],excluded:[]});
 export default function BankStatementImport({month:initialMonth,onClose,onApply,supported,initialFile,initialOwnerTransfer,snapshot:initialSnapshot,ask,monthlyStatements}:{ask?:BankMappingAssistant;monthlyStatements?:ReadMonthlyStatements;snapshot?:Snapshot;initialFile?:File;initialOwnerTransfer?:OwnerTransfer;month:Month;onClose:()=>void;onApply:(changes:Change[],prepare?:(latest:Snapshot)=>Change[])=>Promise<void>;supported:boolean}){
  const exiting=useExiting();
@@ -36,10 +42,14 @@ export default function BankStatementImport({month:initialMonth,onClose,onApply,
  const [deposits,setDeposits]=useState<BankDeposit[]>([]),[warnings,setWarnings]=useState<string[]>([]),[excluded,setExcluded]=useState<BankImportExclusion[]>([]);
  const [sheetDrafts,setSheetDrafts]=useState<PreparedBankSheet[]>([]),[pdfResult,setPdfResult]=useState<BankImportResult>(emptyResult);
  const [statements,setStatements]=useState<MonthlyStatement[]>();
- const [lookupFailed,setLookupFailed]=useState(false);
+ const [lookupFailure,setLookupFailure]=useState<ReturnType<typeof lookupIssue>>();
+ const [retrying,setRetrying]=useState(false),[heldDrafts,setHeldDrafts]=useState<number[]>([]);
+ const accessCode=useRef<HTMLInputElement>(null);
+ const needsCode=lookupFailure==='STATEMENT_ACCESS_REQUIRED'||lookupFailure==='CODE_REJECTED';
  const checking=useMemo(()=>checkingSource(sheetDrafts,pdfResult.deposits,snapshot),[sheetDrafts,pdfResult,snapshot]);
  const [sourceDetails,setSourceDetails]=useState<Record<string,SourceDetails>>({}),[fileFailures,setFileFailures]=useState<FileFailure[]>([]);
- const [error,setError]=useState(''),[busy,setBusy]=useState(false),[saving,setSaving]=useState(false),[reviewed,setReviewed]=useState(false);
+ const [error,setError]=useState(''),[reading,setBusy]=useState(false),[saving,setSaving]=useState(false),[reviewed,setReviewed]=useState(false);
+ const busy=reading||retrying;
  const [selections,setSelections]=useState<Record<string,string>>({}),[ownerPage,setOwnerPage]=useState(0);
  const [ownerQuery,setOwnerQuery]=useState('');
  const [ownerFilter,setOwnerFilter]=useState('');
@@ -167,14 +177,14 @@ export default function BankStatementImport({month:initialMonth,onClose,onApply,
   // Reset nested payout and property searches, including pagers, without clearing owner drafts.
   setReviewKey(key=>key+1);
  }
- function resetChoices(){setAllocations({});setPriorPeriods({});setSkipped({});setDepositEdits({});setSelections({});setConfirmedSenders([]);resetReviewSearches();}
+ function resetChoices(){setAllocations({});setPriorPeriods({});setSkipped({});setDepositEdits({});setSelections({});setConfirmedSenders([]);setHeldDrafts([]);resetReviewSearches();}
  async function files(files:FileList|File[]|null){
   if(!files?.length||busy||saving)return;
   await runProgress(`Reading ${files.length} Bank File${files.length===1?'':'s'}`,report=>readFiles(files,report)).catch(()=>{});
  }
  async function readFiles(files:FileList|File[],report:ReportProgress){
   setBusy(true);setError('');setFileLabel('');setReviewed(false);setDeposits([]);setWarnings([]);setExcluded([]);resetChoices();
-  setSheetDrafts([]);setPdfResult(emptyResult());setSourceDetails({});setFileFailures([]);setLookupFailed(false);setStatements(undefined);
+  setSheetDrafts([]);setPdfResult(emptyResult());setSourceDetails({});setFileFailures([]);setLookupFailure(undefined);setStatements(undefined);
   try{
    if(files.length>25||Array.from(files).reduce((n,f)=>n+f.size,0)>50*1024*1024)throw new Error('Choose up to 25 bank files, totaling no more than 50 MB.');
    const pdf:BankImportResult=emptyResult(),drafts:PreparedBankSheet[]=[],failures:FileFailure[]=[];
@@ -200,7 +210,7 @@ export default function BankStatementImport({month:initialMonth,onClose,onApply,
    if(monthlyStatements&&(drafts.length||pdf.deposits.length)){
     report({label:'Checking Airtable Statements For '+month.label});
     try{setStatements(await monthlyStatements(month.month));}
-    catch{setLookupFailed(true);}
+    catch(e){setLookupFailure(lookupIssue(e));}
    }
    const reuse=checkingSource(drafts,pdf.deposits,snapshot);
    if(reuse?.remembered){
@@ -232,6 +242,27 @@ export default function BankStatementImport({month:initialMonth,onClose,onApply,
   }
   return {deposits:all,warnings:notes,excluded};
  }
+ async function retryLookup(){
+  if(busy||saving||!monthlyStatements||!lookupFailure)return;
+  const code=needsCode?accessCode.current?.value.trim():undefined;
+  if(accessCode.current)accessCode.current.value='';
+  if(needsCode&&!code){accessCode.current?.focus();accessCode.current?.reportValidity();return;}
+  setRetrying(true);
+  try{
+   const refreshed=await monthlyStatements(month.month,code);
+   if(statements?!sameStatements(statements,refreshed):refreshed.length>0){
+    // A new match can point at different properties. Keep manual amounts as
+    // drafts, but require the user to include those deposits again.
+    const edited=Object.keys({...allocations,...priorPeriods,...depositEdits}).map(Number);
+    setHeldDrafts(edited);
+    setSkipped(previous=>({...previous,...Object.fromEntries(edited.map(index=>[index,true]))}));
+    setConfirmedSenders([]);resetReviewSearches();
+   }
+   if(statements)setError('');
+   setStatements(refreshed);setLookupFailure(undefined);
+  }catch(e){setLookupFailure(lookupIssue(e,needsCode));}
+  finally{setRetrying(false);}
+ }
  async function retryPreparation(){
   if(busy||saving)return;setBusy(true);setError('');
   try{
@@ -260,7 +291,7 @@ export default function BankStatementImport({month:initialMonth,onClose,onApply,
   setExcluded(previous=>previous.filter((_,i)=>i!==index));setSkipped(previous=>({...previous,[ownerIndex]:false}));setOwnerPage(Math.floor(ownerIndex/BANK_REVIEW_PAGE_SIZE));
  }
  async function save(){
-  if(saving||busy)return;
+  if(saving||busy||recheckRequired)return;
   if(ownerReview.profiles.length&&!reviewLinks){
    setReviewLinks(true);
    if(reviewPane.current)reviewPane.current.scrollTop=0;
@@ -274,7 +305,11 @@ export default function BankStatementImport({month:initialMonth,onClose,onApply,
    if(hasUnresolved)throw new Error('Resolve the missing source details and allocations, or explicitly exclude unresolved items before saving.');
    if(rowCount>500||changes.length>500)throw new Error('Import at most 500 rows and owner updates at a time.');
    if(monthlyStatements&&statements?.length&&matchedStatements){
-    const current=await monthlyStatements(month.month).catch(()=>{throw new Error('Unable to recheck Airtable. Retry before saving the matched payments.');});
+    const current=await monthlyStatements(month.month).catch(e=>{
+     setLookupFailure(lookupIssue(e));
+     if(reviewPane.current)reviewPane.current.scrollTop=0;
+     throw new Error('Unable to recheck Airtable. Retry before saving the matched payments.');
+    });
     if(!sameStatements(statements,current)){
      setStatements(current);resetChoices();
      throw new Error('Airtable statements changed. Review the refreshed matches before saving. No payments were saved.');
@@ -303,10 +338,11 @@ export default function BankStatementImport({month:initialMonth,onClose,onApply,
   }finally{setSaving(false);}
  }
  const step=!fileLabel?1:!reviewed||unreadable||missingPdfDetails?2:3;
- const canSave=protectedBackend&&reviewed&&rowCount>0&&rowCount<=500&&changes.length<=500&&!hasUnresolved&&!needsSuffixBackend&&!busy&&!saving;
+ const recheckRequired=!!lookupFailure&&!!statements?.length&&matchedStatements>0;
+ const canSave=protectedBackend&&reviewed&&rowCount>0&&rowCount<=500&&changes.length<=500&&!hasUnresolved&&!needsSuffixBackend&&!busy&&!saving&&!recheckRequired;
  const countLabel=hasPriorPeriods?(rowCount===1?'Allocation':'Allocations'):(rowCount===1?'Payment Row':'Payment Rows');
  const saveLabel=reviewLinks?'Confirm Links And Save':ownerReview.profiles.length?'Review Owner Links':rowCount?`Save ${rowCount} ${countLabel}`:'Save Payments';
- const saveSummary=busy?'Reading bank files…':saving?'Saving payments…'
+ const saveSummary=retrying?'Checking Airtable…':busy?'Reading bank files…':saving?'Saving payments…'
   :!protectedBackend?'Update the Apps Script deployment before saving bank imports.'
   :error?error
   :needsSuffixBackend?'Update the Apps Script deployment to save imports using four account digits.'
@@ -365,7 +401,7 @@ export default function BankStatementImport({month:initialMonth,onClose,onApply,
      <p>RBC or Wells Fargo PDFs · Excel or CSV exports</p>
     </>}
     <button className={fileLabel?'import-text-button':'import-button import-button-primary'} disabled={busy||saving} onClick={()=>input.current?.click()}>
-     {busy?'Reading Bank Files…':fileLabel?'Replace Files':'Choose Bank Files'}
+     {reading?'Reading Bank Files…':fileLabel?'Replace Files':'Choose Bank Files'}
     </button>
     {!fileLabel&&<small>Up to 25 files · 50 MB total · 20 MB per PDF · 10 MB per spreadsheet</small>}
    </div>
@@ -376,8 +412,24 @@ export default function BankStatementImport({month:initialMonth,onClose,onApply,
     <strong>{file.source}</strong><p>{file.message}</p>
     <label className="import-checkbox"><input type="checkbox" disabled={busy||saving} checked={file.excluded} onChange={e=>setFileFailures(previous=>previous.map((row,i)=>i===index?{...row,excluded:e.target.checked}:row))}/> Exclude This Unreadable File</label>
    </div>)}
-   {lookupFailed&&<p className="import-warning" role="status">Airtable could not be reached for {month.label}. Only local AR records and bank evidence are available. Check the n8n connection and select the files again to retry.</p>}
-   {statements&&(!statements.length?<p className="import-warning" role="status">No Airtable statements were found for {month.label}. Only the selected AR tab is used for automatic matching.</p>:
+   {lookupFailure&&<div className="import-warning">
+    <p role="status">{lookupFailure==='CODE_REJECTED'?'That code was not accepted. ':''}{needsCode?`Enter your team access code to check ${month.label} statements. Never enter an Airtable token.`
+     :lookupFailure==='BAD_REQUEST'?`The n8n workflow rejected the monthly statement request for ${month.label}. Check that the updated workflow is published.`
+     :lookupFailure==='AIRTABLE_UNAVAILABLE'?`n8n could not verify all Airtable statements for ${month.label}. Check the read-only connection.`
+     :`Airtable could not be reached for ${month.label}. Check your connection.`}
+     {' '}{statements?'The previous matches are unverified.':'Only local AR records and bank evidence are available.'} Your files are still here.</p>
+    <div className="bank-lookup-retry">
+     {needsCode&&<label>Team Access Code
+      <input ref={accessCode} type="password" autoComplete="off" required disabled={busy||saving}
+       onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();void retryLookup();}}}/>
+     </label>}
+     <button type="button" className="import-button import-button-secondary" disabled={busy||saving} onClick={retryLookup}>
+      {retrying?'Checking Airtable…':needsCode?'Connect And Retry':'Retry Airtable'}
+     </button>
+    </div>
+   </div>}
+   {heldDrafts.some(index=>skipped[index])&&<p className="import-warning" role="status">Your edited owner allocations are still here. Review and unskip those deposits to include them after the lookup.</p>}
+   {statements&&!lookupFailure&&(!statements.length?<p className="import-warning" role="status">No Airtable statements were found for {month.label}. Only the selected AR tab is used for automatic matching.</p>:
     <p className="import-guidance" role="status"><ShieldCheck size={19} aria-hidden="true"/>Airtable · {month.label} · {statements.length} Statements · {matchedStatements} Owner Deposits Matched</p>)}
    {checking&&<div className="import-guidance"><div>
     <p>These US checking exports omit the account and currency. Confirm that they use the same account.</p>

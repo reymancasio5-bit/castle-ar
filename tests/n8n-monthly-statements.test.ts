@@ -1,14 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import {createHash} from 'node:crypto';
 import { workflows } from '../n8n/build.mjs';
 
 const flow=workflows()['castle-monthly-ar.json'];
 const node=(name:string)=>flow.nodes.find((n:any)=>n.name===name);
 const output=(source:string,index=0)=>flow.connections[source].main[index].map((n:any)=>n.node);
-function code(name:string,items:any[],settings?:any){
-  const source=node(name).parameters.jsCode;
+const token='a'.repeat(64);
+const verifier=createHash('sha256').update(token).digest('hex');
+function code(name:string,items:any[],settings?:any,configured=true){
+  const source=node(name).parameters.jsCode.replace('__CASTLE_STATEMENT_VERIFIER__',configured?verifier:'');
   const context={
+    TextEncoder,
     $input:{first:()=>({json:items[0]}),all:()=>items.map(json=>({json}))},
     $:(label:string)=>{assert.equal(label,'Castle Settings');return {first:()=>({json:settings})};}
   };
@@ -16,12 +20,30 @@ function code(name:string,items:any[],settings?:any){
   assert.equal(result.length,1);
   return JSON.parse(JSON.stringify(result[0].json));
 }
-const start=(month:any,extra={})=>code('Castle Settings',[{body:{payload:JSON.stringify({action:'monthlyStatements',month,...extra})}}]);
+const start=(month:any,extra={})=>code('Castle Settings',[{body:{payload:JSON.stringify({action:'monthlyStatements',month,statementToken:token,...extra})}}]);
 const collect=(pages:any[])=>code('Prepare Monthly Statements',pages,start('2026-10')).reply;
 const page=(records:any[],offset?:string)=>({statusCode:200,body:{records,...(offset?{offset}:{})}});
 const listing='Listing Internal Name (from Listing Name)';
 const owner='Owner Preferred Name (from Owner Name)';
 const record=(id:string,fields:any={})=>({id,fields:{[listing]:['Elm'],...fields}});
+
+test('only the configured statement token can reach Airtable and is stripped before routing',()=>{
+  const body={action:'monthlyStatements',month:'2026-10',statementToken:token};
+  assert.ok(node('Castle Settings').parameters.jsCode.includes('__CASTLE_STATEMENT_VERIFIER__'));
+  for(const statementToken of [undefined,null,1,[],[token],{},'',token+' ',token.toUpperCase(),'b'.repeat(64),verifier]){
+    const result=start(body.month,{statementToken});
+    assert.equal(result.route,'respond');
+    assert.equal(result.reply.error.code,'STATEMENT_ACCESS_REQUIRED');
+    assert.equal(result.reply.statements,undefined);
+    assert.equal(result.statementUrl,undefined);
+  }
+  assert.equal(code('Castle Settings',[{body}],undefined,false).reply.error.code,'STATEMENT_ACCESS_REQUIRED');
+  const result=code('Castle Settings',[{body}]);
+  assert.deepEqual(result.request,{action:body.action,month:body.month});
+  assert.ok(!JSON.stringify(result).includes(token)&&!JSON.stringify(result).includes(verifier));
+  assert.equal(code('Castle Settings',[{body:{requestId:'save0001',statementToken:token}}]).reply.error.code,'BAD_REQUEST');
+  assert.equal(code('Castle Settings',[{body:{action:'read'}}]).route,'read');
+});
 
 test('the selected month uses an isolated, read-only Airtable route with fixed fields and an exact period',()=>{
   const request=start('2026-10');

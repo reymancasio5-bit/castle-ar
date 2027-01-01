@@ -1,3 +1,7 @@
+// Set the generated SHA-256 verifier here in the private deployment only.
+// The portable workflow denies statement access until this has been replaced.
+const statementVerifier = '__CASTLE_STATEMENT_VERIFIER__';
+
 // Change these server settings when connecting another workbook.
 const config = {
   spreadsheetId: '__CASTLE_SHEET_ID__',
@@ -12,8 +16,10 @@ function parseRequest(incoming) {
   const limit = body.operation === 'assistant' ? 3000000 : 200000;
   if ((typeof payload === 'string' ? payload : JSON.stringify(body)).length > limit) throw new Error();
   if (body.action === 'read' && Object.keys(body).length === 1) return body;
-  if (body.action === 'monthlyStatements' && Object.keys(body).length === 2 &&
+  if (body.action === 'monthlyStatements' &&
+      Object.keys(body).every(key => ['action', 'month', 'statementToken'].includes(key)) &&
       typeof body.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(body.month)) return body;
+  if (Object.hasOwn(body, 'statementToken')) throw new Error();
   if (typeof body.requestId !== 'string' || !/^[a-zA-Z0-9_-]{8,100}$/.test(body.requestId)) throw new Error();
   if (body.action === 'status' && Object.keys(body).length === 2) return body;
   if (body.action !== undefined || (body.operation !== undefined && body.operation !== 'assistant')) throw new Error();
@@ -37,7 +43,14 @@ function statementUrl(month) {
 try {
   const request = parseRequest($input.first().json.body);
   if (request.action === 'monthlyStatements') {
-    return [{ json: { route: 'statements', request, statementUrl: statementUrl(request.month) } }];
+    const { action, month, statementToken } = request;
+    if (typeof statementToken !== 'string' || !/^[0-9a-f]{64}$/.test(statementToken) ||
+        castleHash(statementToken) !== statementVerifier) {
+      return [{ json: { route: 'respond', reply: { ok: false, error: {
+        code: 'STATEMENT_ACCESS_REQUIRED', message: 'Enter the monthly statement access code.'
+      } } } }];
+    }
+    return [{ json: { route: 'statements', request: { action, month }, statementUrl: statementUrl(month) } }];
   }
   return [{ json: { route: 'read', ...config, request } }];
 } catch {

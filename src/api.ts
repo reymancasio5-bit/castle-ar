@@ -1,5 +1,6 @@
 import type { Change, Snapshot } from './types.ts';
 import {isMonth,readStatementReply} from './monthly-statements.ts';
+import {statementAccess} from './statement-access.ts';
 import type {AssistantRequest,AssistantReply} from './assistant-types.ts';
 import {runProgress,type Progress,type ReportProgress} from './operation-progress.ts';
 type Reply = {ok:boolean; snapshot?:Snapshot; assistant?:AssistantReply; progress?:string; saveProgress?:Progress; pending?:boolean; error?:{code:string;message:string}};
@@ -45,7 +46,8 @@ function checked(reply:Reply):Snapshot {
 // A webhook answers the original POST directly. A dropped save response can
 // only be followed by read-only receipt lookups, never a repeat submission.
 function webhookApi(endpoint:string) {
- async function request(body:Payload|{action:'read'}|{action:'monthlyStatements';month:string}|{action:'status';requestId:string},timeout=60000):Promise<Reply>{
+ const access=statementAccess(endpoint);
+ async function request(body:Payload|{action:'read'}|{action:'monthlyStatements';month:string;statementToken?:string}|{action:'status';requestId:string},timeout=60000):Promise<Reply>{
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),timeout);
   try{
@@ -63,9 +65,18 @@ function webhookApi(endpoint:string) {
  }
  return {
   read:async()=>checked(await request({action:'read'})),
-  monthlyStatements:async(month:string)=>{
+  monthlyStatements:async(month:string,accessCode?:string)=>{
    if(!isMonth(month))throw new Error('Choose a valid reporting month.');
-   return readStatementReply(await request({action:'monthlyStatements',month}),month);
+   const statementToken=await access.token(accessCode);
+   const reply=await request({action:'monthlyStatements',month,statementToken});
+   if(!reply.ok){
+    const code=reply.error?.code;
+    if(code==='STATEMENT_ACCESS_REQUIRED')access.reject(statementToken);
+    throw Object.assign(new Error('The monthly statement lookup failed.'),{code});
+   }
+   const statements=readStatementReply(reply,month);
+   if(statementToken)access.remember(statementToken);
+   return statements;
   },
   save:async(revision:string,changes:Change[],onProgress?:ReportProgress)=>runProgress('Saving To Google Sheets',async report=>{
    report({label:'Waiting for server confirmation.'});

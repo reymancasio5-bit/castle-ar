@@ -14,7 +14,7 @@ export interface MonthlyStatement {
  paymentStatus:string;
  paymentDate:string;
 }
-export type ReadMonthlyStatements=(month:string)=>Promise<MonthlyStatement[]>;
+export type ReadMonthlyStatements=(month:string,accessCode?:string)=>Promise<MonthlyStatement[]>;
 export const isMonth=(value:string)=>/^(?:19|20|21)\d\d-(?:0[1-9]|1[0-2])$/.test(value);
 
 export function readStatementReply(reply:unknown,month:string):MonthlyStatement[]{

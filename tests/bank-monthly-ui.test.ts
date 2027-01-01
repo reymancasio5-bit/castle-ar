@@ -32,7 +32,7 @@ const statements:MonthlyStatement[]=['Tor 111 Example St','Tor 222 Sample Rd'].m
 
 // Both months contain the same listings and balances. A November posting belongs
 // to the selected October statements even if November appears first in Sheets.
-async function withUpload(t:test.TestContext,amount:number,read:(attempt:number)=>Promise<MonthlyStatement[]>,knownOwner=false){
+async function withUpload(t:test.TestContext,amount:number,read:(attempt:number,code?:string)=>Promise<MonthlyStatement[]>,knownOwner=false){
  const snapshot:Snapshot={
   revision:'initial',updatedAt:'',spreadsheetUrl:'',ownerSchema:1,ownerAllocationSchema:1,ownerBankNamesSchema:1,
   bankReceiptSchema:1,bankReceipts:[],ownerTransfers:[],ownerReceiptSchema:1,
@@ -43,7 +43,8 @@ async function withUpload(t:test.TestContext,amount:number,read:(attempt:number)
   }))
  };
  const requested:string[]=[],submissions:Change[][]=[],batches:Change[][]=[];
- const monthlyStatements=async(month:string)=>{requested.push(month);return read(requested.length);};
+ const monthlyStatements=async(month:string,code?:string)=>{requested.push(month);return read(requested.length,code);};
+ const accessField={value:''};
  const onApply=async(changes:Change[],prepare:(latest:Snapshot)=>Change[])=>{
   submissions.push(changes);
   const latest=structuredClone(snapshot);
@@ -55,7 +56,7 @@ async function withUpload(t:test.TestContext,amount:number,read:(attempt:number)
  let root:any;
  await act(async()=>{
   root=TestRenderer.create(React.createElement(Import,{snapshot,month:snapshot.months[1],supported:true,onClose(){},onApply,monthlyStatements}),
-   {createNodeMock:(element:any)=>element.type==='dialog'?{open:false,showModal(){this.open=true;},close(){this.open=false;}}:{value:''}});
+   {createNodeMock:(element:any)=>element.type==='dialog'?{open:false,showModal(){this.open=true;},close(){this.open=false;}}:element.props.type==='password'?accessField:{value:''}});
  });
  t.after(async()=>{await act(async()=>root.unmount());});
  const xlsx=context.XLSX,book=xlsx.utils.book_new();
@@ -68,13 +69,13 @@ async function withUpload(t:test.TestContext,amount:number,read:(attempt:number)
  assert.deepEqual(requested,['2026-10']);
  assert.equal(submissions.length,0);
  const copy=()=>text(root.toJSON()).replace(/\s+/g,' ');
- const button=(name:string)=>root.root.findAllByType('button').find((b:any)=>text(b)===name);
+ const button=(name:string)=>root.root.findAllByType('button').find((b:any)=>text(b).trim()===name);
  const click=async(name:string)=>{
   const target=button(name);
   assert.ok(target&&!target.props.disabled,name+' must be enabled. '+copy());
   await act(async()=>target.props.onClick());
  };
- return {requested,submissions,batches,copy,button,click};
+ return {requested,submissions,batches,copy,button,click,accessField,inputs:()=>root.root.findAllByType('input')};
 }
 
 for(const split of [false,true]){
@@ -147,4 +148,94 @@ test('an initial lookup failure warns the user and still allows an existing loca
  assert.ok(transfer.kind==='importOwnerTransfer');
  assert.equal(transfer.ownerId,'known');
  assert.deepEqual(transfer.allocations,[{monthId:'tab-1',propertyId:'fresh-1:0',amountCents:2525}]);
+});
+
+function lookupError(code:string){return Object.assign(Error('private provider details'),{code});}
+
+test('retry distinguishes an old workflow from a provider failure, then rematches the same upload',async t=>{
+ const ui=await withUpload(t,25.25,async attempt=>{
+  if(attempt===1)throw lookupError('BAD_REQUEST');
+  if(attempt===2)throw lookupError('AIRTABLE_UNAVAILABLE');
+  return statements;
+ });
+ assert.match(ui.copy(),/n8n workflow.*monthly statement/i);
+ assert.doesNotMatch(ui.copy(),/private provider details|select the files again|access code/i);
+ await ui.click('Retry Airtable');
+ assert.match(ui.copy(),/could not verify.*October 2026/i);
+ assert.doesNotMatch(ui.copy(),/private provider details|access code/i);
+ await ui.click('Retry Airtable');
+ assert.match(ui.copy(),/November.xlsx.*October 2026.*1 Owner Deposits Matched/);
+ assert.equal(ui.button('Retry Airtable'),undefined);
+ assert.deepEqual(ui.requested,['2026-10','2026-10','2026-10']);
+ assert.equal(ui.submissions.length,0);
+});
+
+test('only a protected lookup asks for access and clears the input on each attempt',async t=>{
+ const ui=await withUpload(t,25.25,async(attempt,code)=>{
+  if(attempt===1)assert.equal(code,undefined);
+  if(attempt===2)assert.equal(code,'first-try');
+  if(attempt===3)assert.equal(code,'second-try');
+  if(attempt<3)throw lookupError('STATEMENT_ACCESS_REQUIRED');
+  return statements;
+ });
+ const hasPassword=()=>ui.inputs().some((el:any)=>el.props.type==='password');
+ assert.equal(hasPassword(),true);
+ ui.accessField.value='first-try';
+ await ui.click('Connect And Retry');
+ assert.equal(ui.accessField.value,'');
+ assert.match(ui.copy(),/code was not accepted/i);
+ assert.doesNotMatch(ui.copy(),/first-try|private provider details/);
+ assert.equal(hasPassword(),true);
+ ui.accessField.value='second-try';
+ await ui.click('Connect And Retry');
+ assert.equal(ui.accessField.value,'');
+ assert.equal(hasPassword(),false);
+ assert.match(ui.copy(),/1 Owner Deposits Matched/);
+ assert.equal(ui.submissions.length,0);
+});
+
+test('retry suspends file replacement and saving until the new results arrive',async t=>{
+ const lookup=Promise.withResolvers<MonthlyStatement[]>();
+ const ui=await withUpload(t,25.25,async attempt=>{
+  if(attempt===1)throw Error('Offline');
+  return lookup.promise;
+ },true);
+ let pending:Promise<void>;
+ await act(async()=>{pending=ui.button('Retry Airtable').props.onClick();});
+ assert.equal(ui.button('Checking Airtable…')?.props.disabled,true);
+ assert.equal(ui.button('Replace Files')?.props.disabled,true);
+ assert.equal(ui.button('Save 1 Payment Row')?.props.disabled,true);
+ await act(async()=>{lookup.resolve(statements);await pending;});
+ assert.match(ui.copy(),/1 Owner Deposits Matched/);
+ assert.equal(ui.submissions.length,0);
+});
+
+test('a failed save recheck can be retried without dropping the original files or committing stale matches',async t=>{
+ const ui=await withUpload(t,25.25,async attempt=>{
+  if(attempt===2)throw lookupError('STATEMENT_ACCESS_REQUIRED');
+  return statements;
+ });
+ await ui.click('Review Owner Links');
+ await ui.click('Confirm Links And Save');
+ assert.equal(ui.button('Review Owner Links')?.props.disabled,true);
+ ui.accessField.value='test';
+ await ui.click('Connect And Retry');
+ assert.equal(ui.submissions.length,0);
+ await ui.click('Review Owner Links');
+ await ui.click('Confirm Links And Save');
+ assert.equal(ui.submissions.length,1);
+ assert.equal(ui.requested.length,4);
+});
+
+test('an edited local allocation needs review again after a successful retry',async t=>{
+ const ui=await withUpload(t,25.25,async attempt=>{if(attempt===1)throw Error('Offline');return statements;},true);
+ const amount=()=>ui.inputs().find((el:any)=>el.props['aria-label']==='Allocate to Tor 111 Example St - October 2026');
+ await act(async()=>amount().props.onChange({target:{value:'12.00'}}));
+ assert.equal(ui.button('Save 1 Payment Row')?.props.disabled,false);
+ await ui.click('Retry Airtable');
+ assert.equal(ui.button('Save Payments')?.props.disabled,true);
+ assert.match(ui.copy(),/edited owner allocation/i);
+ await ui.click('Edit');
+ assert.equal(amount().props.value,'12.00');
+ assert.equal(ui.submissions.length,0);
 });
