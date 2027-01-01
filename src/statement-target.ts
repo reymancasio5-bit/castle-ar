@@ -21,6 +21,36 @@ const address = (value:string) => ownerKey(value).normalize('NFKC')
 const includesName = (names:string[],value:string) => names.some(name=>ownerKey(name)===ownerKey(value));
 export const statementAddress=(value:string)=>address(value).replace(area,'');
 export const statementArea=(value:string)=>address(value).match(area)?.[0].trim();
+export function matchesStatementCurrency(property:string,currency:BankDeposit['currency']){
+ const tag=statementArea(property.replace(/^([a-z]+)(?=\d)/i,'$1 '));
+ if(tag==='usmyr'||tag==='usnash'||/^(?:USMyr|USNash)\b/i.test(property)||/^\d+ Pit Crew Dr(?:ive)?\b/i.test(property))return currency==='USD';
+ return !tag||currency==='CAD';
+}
+
+// A bank memo may omit the final street type. Never discard two different
+// street types, the unit, or a direction when comparing addresses.
+export function memoStreet(value:string){
+ return statementAddress(value).replace(/\bspeed way\b/g,'speedway').replace(/(\d)([a-z]{2,})/g,'$1 $2');
+}
+export const streetType=/ (?:st|dr|ave|rd|ct|ln|blvd)$/;
+export function sameMemoStreet(text:string,property:string){
+ return !!text&&!!property&&(text===property||text===property.replace(streetType,'')||text.replace(streetType,'')===property);
+}
+
+export function memoNumbers(memo:string){
+ const cleaned=memo.replace(/\b\d{1,2}\/(?:\d{1,2}\/)?20\d{2}\b/g,' ')
+  .replace(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[.\s]+20\d\d\b/gi,' ');
+ const houses:string[]=[],shares=new Map<string,number>(),areas=new Map<string,Set<string>>();
+ for(const token of cleaned.matchAll(/\$\s*([\d,]+(?:\.\d{1,2})?)|\b(?:[A-Za-zÀ-ÿ]+\s+)?(\d{3,6})\b/g)){
+  if(token[2]){
+   houses.push(token[2]);
+   const area=statementArea(token[0]);
+   if(area)areas.set(token[2],(areas.get(token[2])??new Set<string>()).add(area));
+  }
+  else if(houses.length)shares.set(houses.at(-1)!,Math.round(Number(token[1].replace(/,/g,''))*100));
+ }
+ return {houses:[...new Set(houses)],shares,areas};
+}
 export function sameStatementProperty(left:string,right:string){
  const a=address(left),b=address(right);
  return !!a&&!!b&&(a===b||a.replace(area,'')===b||a===b.replace(area,''));
@@ -105,6 +135,15 @@ function individualMatches(deposits: BankDeposit[], months: Month[], owners: Pro
       continue;
     }
     const target=matches[0];
+    if(!matchesStatementCurrency(target.name,deposit.currency)||!matchesStatementCurrency(deposit.propertyReference,deposit.currency)){
+      match.issue='Check the statement currency for this property.';
+      continue;
+    }
+    const tag=statementArea(deposit.propertyReference);
+    if(!fields.airtable&&tag&&tag!==statementArea(target.name)){
+      match.issue='Check the city in the file against the selected property.';
+      continue;
+    }
     match.target=target;
     const manual=target.payments.filter(payment=>payment.type==='Owner' && payment.amountCents===deposit.amountCents &&
       !payment.bankDate && !payment.bankDetails && payment.bankCents===null && payment.bundleCents===null &&

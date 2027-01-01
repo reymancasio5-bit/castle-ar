@@ -2,7 +2,7 @@ import type {BankDeposit} from './bank-statement.ts';
 import type {Month,Snapshot} from './types.ts';
 import {balance} from './domain.ts';
 import {sameBankReference,validSourceAccount} from './bank-account.ts';
-import {ownerBankNames,ownerKey,statementAddress,statementArea,sameStatementProperty} from './statement-target.ts';
+import {ownerBankNames,ownerKey,statementAddress,statementArea,sameStatementProperty,matchesStatementCurrency,memoStreet,sameMemoStreet,streetType,memoNumbers} from './statement-target.ts';
 import {exactOwnerSplit} from './owner-split.ts';
 
 export interface MonthlyStatement {
@@ -47,41 +47,15 @@ function sameName(sender:string,preferred:string){
  });
 }
 
-function currencyFor(property:string){
- const area=statementArea(property.replace(/^([a-z]+)(?=\d)/i,'$1 '));
- if(area==='usmyr'||area==='usnash'||/^(?:USMyr|USNash)\b/i.test(property)||/^\d+ Pit Crew Dr(?:ive)?\b/i.test(property))return 'USD';
- if(area)return 'CAD';
-}
-
-// An abbreviated bank memo may omit the final street type, never the unit.
-function street(value:string){
- return statementAddress(value).replace(/\bspeed way\b/g,'speedway').replace(/(\d)([a-z]{2,})/g,'$1 $2');
-}
 function memoMatches(hint:string,record:MonthlyStatement,sender:string){
- const text=street(hint),address=street(record.property);
- const type=/ (?:st|dr|ave|rd|ct|ln|blvd)$/;
+ const text=memoStreet(hint),address=memoStreet(record.property);
  if(!/^\d+\w*\s+\S+/.test(text))return false;
- if(text===address||text===address.replace(type,'')||text.replace(type,'')===address)return true;
+ if(sameMemoStreet(text,address))return true;
  // Some payers append a nickname and their surname. Preserve unit/direction words.
  const tail=text.slice(address.length+1).split(' ');
- return type.test(address)&&text.startsWith(address+' ')&&tail.length===2&&
+ return streetType.test(address)&&text.startsWith(address+' ')&&tail.length===2&&
   !/\b(?:north|south|east|west|unit|room|floor|upper|lower|wing|building)\b/.test(tail.join(' '))&&
   sameName(sender,record.owner)&&tail[1]===tokens(record.owner).split(' ').at(-1)&&/^[a-z]{2,}$/.test(tail[0]);
-}
-
-function memoNumbers(memo:string){
- const cleaned=memo.replace(/\b\d{1,2}\/(?:\d{1,2}\/)?20\d{2}\b/g,' ')
-  .replace(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[.\s]+20\d\d\b/gi,' ');
- const houses:string[]=[],shares=new Map<string,number>(),areas=new Map<string,Set<string>>();
- for(const token of cleaned.matchAll(/\$\s*([\d,]+(?:\.\d{1,2})?)|\b(?:[A-Za-zÀ-ÿ]+\s+)?(\d{3,6})\b/g)){
-  if(token[2]){
-   houses.push(token[2]);
-   const area=statementArea(token[0]);
-   if(area)areas.set(token[2],(areas.get(token[2])??new Set<string>()).add(area));
-  }
-  else if(houses.length)shares.set(houses.at(-1)!,Math.round(Number(token[1].replace(/,/g,''))*100));
- }
- return {houses:[...new Set(houses)],shares,areas};
 }
 
 function byKey<T>(rows:T[],key:(row:T)=>string){
@@ -121,7 +95,7 @@ export function mapMonthlyDeposits(deposits:BankDeposit[],month:Month,snapshot:S
   const known=owners.filter(o=>ownerBankNames(o.bankName).some(n=>ownerKey(n)===ownerKey(sender))||ownerKey(o.name)===ownerKey(sender));
   if(known.length>1||known.some(o=>!o.active))return issues(d,'Verify the owner profile for this sender.');
   const assigned=known[0]?.propertyNames??[];
-  const compatible=incoming.filter(r=>!currencyFor(r.property)||currencyFor(r.property)===d.currency);
+  const compatible=incoming.filter(r=>matchesStatementCurrency(r.property,d.currency));
   const forSender=compatible.filter(r=>assigned.some(name=>sameStatementProperty(name,r.property))||sameName(sender,r.owner));
   let candidates=forSender;
   let basis='Owner and exact statement balance';
@@ -178,7 +152,7 @@ export function mapMonthlyDeposits(deposits:BankDeposit[],month:Month,snapshot:S
    const area=statementArea(d.propertyReference??'');
    if(area&&area!==(statementArea(record.property)??statementArea(property.name)))
     return issues(d,'Check the city in the bank memo against the selected property.',record.property);
-   if(currencyFor(property.name)&&currencyFor(property.name)!==d.currency)return issues(d,'Check the statement currency for this property.',record.property);
+   if(!matchesStatementCurrency(property.name,d.currency))return issues(d,'Check the statement currency for this property.',record.property);
    if(balance(property)!==record.payToCastleCents){
     // Preserve manual-payment recognition for the existing zero-balance path.
     if(rows.length!==1||balance(property)!==0||!property.payments.some(p=>p.type==='Owner'&&p.amountCents===d.amountCents))

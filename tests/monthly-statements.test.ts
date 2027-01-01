@@ -108,6 +108,42 @@ test('a bank memo cannot override a conflicting city even when one directory omi
  assert.equal(review([{...source,currency:'CAD'}],[usd],current([usd]))[0].allocations.length,0);
 });
 
+test('offline and empty monthly lookups keep conflicting bank evidence out of local matches',()=>{
+ const tor=statement('Tor 123 Example Dr'),usd=statement('USMyr 222 Coast Rd',2000);
+ const s=current([tor,usd],[{...saved,propertyNames:[tor.property,usd.property]}]);
+ const month=s.months[0],cad:BankDeposit={...source,currency:'CAD'};
+ for(const records of [undefined,[]]){
+  const local=(deposit:BankDeposit)=>matchOwnerDeposits(mapMonthlyDeposits([deposit],month,s,records),month,s.owners!,[])[0];
+  for(const propertyReference of ['Mtl 123 Example Dr','Montréal 123 Example','123 Example St','123 Example Drive Unit 2']){
+   assert.deepEqual(local({...cad,propertyReference}).allocations,[],propertyReference);
+  }
+  for(const propertyReference of ['123 Example','Toronto 123 Example Drive','123 Example Dr']){
+   assert.deepEqual(local({...cad,propertyReference}).allocations,[{propertyId:'p0',amountCents:12345}]);
+  }
+  assert.deepEqual(local({...source,propertyReference:tor.property}).allocations,[]);
+  const explicit=local({...source,propertyReference:tor.property,serviceMonth:'2026-10',statementTarget:{month:month.label,property:tor.property}});
+  assert.deepEqual(explicit.allocations,[]);
+  assert.equal(explicit.suggestion,undefined);
+  assert.deepEqual(local(source).allocations,[]);
+  assert.deepEqual(local({...cad,amountCents:14345}).allocations,[]);
+  assert.deepEqual(local({...source,amountCents:2000}).allocations,[{propertyId:'p1',amountCents:2000}]);
+  assert.deepEqual(local({...cad,sourceDescription:'Zelle From Morgan Kim',description:'Mtl 123 Oct'}).allocations,[]);
+ }
+});
+
+test('local splits require agreement with the listed houses, cities and individual shares',()=>{
+ const s=current([one,two],[{...saved,propertyNames:[one.property,two.property]}]);
+ const local=(description:string)=>matchOwnerDeposits([{
+  ...source,amountCents:14345,sourceDescription:'Zelle From Morgan Kim',description,
+ }],s.months[0],s.owners!,[])[0].allocations;
+ assert.deepEqual(local('USMyr 111 Oct $123.45 222 Oct $20.00'),[
+  {propertyId:'p0',amountCents:12345},{propertyId:'p1',amountCents:2000},
+ ]);
+ for(const memo of ['USNash 111 Oct 222 Oct','111 Oct $20.00 222 Oct $123.45','111 Oct 333 Oct','111 Oct']){
+  assert.deepEqual(local(memo),[],memo);
+ }
+});
+
 test('a multi-address memo must agree down to each cent, including when a house number resembles a year',()=>{
  const a=statement('USMyr 2008 Bay Dr',4000),b=statement('USMyr 1500 Bay Dr',6000);
  const deposit={...source,amountCents:10000,sourceDescription:'Zelle From Morgan Kim on 11/04 Ref # AB123'};

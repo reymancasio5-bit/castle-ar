@@ -4,7 +4,7 @@ import type {BankDeposit} from './bank-statement.ts';
 import {balance,parseMoney} from './domain.ts';
 import {exactOwnerSplit} from './owner-split.ts';
 
-import {ownerBankNames, ownerKey, statementMatches} from './statement-target.ts';
+import {ownerBankNames,ownerKey,statementMatches,statementArea,statementAddress,matchesStatementCurrency,memoStreet,sameMemoStreet,memoNumbers} from './statement-target.ts';
 export {ownerBankNames, ownerKey} from './statement-target.ts';
 export function ownerDepositSkipped(row:{duplicate:boolean;allocations:unknown[];owner?:PropertyOwner;recordedPaymentId?:string},choice?:boolean){
  if(row.recordedPaymentId)return false;
@@ -17,8 +17,21 @@ function cleanBankNames(value:string){
  if(new Set(names.map(ownerKey)).size!==names.length)throw new Error('Enter each bank statement name only once.');
  return names.join('\n');
 }
-// Compare address text, not just its street number; never fuzzy-match owners.
-const addressKey=(value:string)=>ownerKey(value).replace(/^.*?(?=\d)/,'').replace(/\b(?:street|st|road|rd|avenue|ave|drive|dr)\.?$/,'').replace(/[^a-z0-9]+/g,' ').trim();
+// A local balance match must also agree with any numbered properties and
+// individual shares supplied by the payer, even when Airtable is unavailable.
+function agreesWithMemo(deposit:BankDeposit,properties:{id:string;name:string}[],items:{propertyId:string;amountCents:number}[]){
+ if(!deposit.description||!/^zelle from\b/i.test(deposit.sourceDescription??''))return true;
+ const {houses,areas,shares}=memoNumbers(deposit.description);
+ if(!houses.length)return true;
+ return houses.length===items.length&&houses.every(number=>{
+  const matches=properties.filter(p=>statementAddress(p.name).startsWith(number+' '));
+  if(matches.length!==1)return false;
+  const property=matches[0],tags=areas.get(number);
+  const item=items.find(a=>a.propertyId===property.id);
+  return !!item&&(!tags||tags.size===1&&tags.has(statementArea(property.name)??''))&&
+    (!shares.size||shares.get(number)===item.amountCents);
+ });
+}
 export const transferKey=(account:string,reference:string)=>JSON.stringify([account.replace(/[\s-]/g,'').toLowerCase(),reference.trim().toLowerCase()]);
 const clean=(value:unknown,label:string,max=160,required=true,multiline=false):string=>{
  if(typeof value!=='string')throw new Error(`Enter a valid ${label}.`);
@@ -237,7 +250,9 @@ export function matchOwnerDeposits(deposits:BankDeposit[],month:Month,owners:Pro
    }
   }
   else if(deposit.propertyReference){
-   const hinted=properties.filter(p=>addressKey(p.name)===addressKey(deposit.propertyReference!)&&(deposit.serviceMonth?p.monthKey===deposit.serviceMonth:p.monthId===month.id));
+   const hint=memoStreet(deposit.propertyReference),tag=statementArea(deposit.propertyReference);
+   const hinted=!matchesStatementCurrency(deposit.propertyReference,deposit.currency)?[]:properties.filter(p=>(deposit.serviceMonth?p.monthKey===deposit.serviceMonth:p.monthId===month.id)&&
+    matchesStatementCurrency(p.name,deposit.currency)&&(!tag||tag===statementArea(p.name))&&sameMemoStreet(hint,memoStreet(p.name)));
    if(hinted.length===1&&positive(remainingCents)&&outstanding.get(hinted[0].id)===remainingCents){
     allocations.push({propertyId:hinted[0].id,amountCents:remainingCents});
     outstanding.set(hinted[0].id,(outstanding.get(hinted[0].id)??balance(hinted[0]))-remainingCents);
@@ -245,11 +260,12 @@ export function matchOwnerDeposits(deposits:BankDeposit[],month:Month,owners:Pro
    }else status=hinted.length===1?'Statement amount does not equal the referenced balance — allocate manually':hinted.length?'Ambiguous property reference — choose the allocation':'Statement property or reporting month is not mapped — review allocation';
   }
   else {
-   const eligible=properties.filter(p=>deposit.serviceMonth?p.monthKey===deposit.serviceMonth:p.monthId===month.id)
-    .map(p=>({propertyId:p.id,amountCents:outstanding.get(p.id)??0}))
+   const local=properties.filter(p=>(deposit.serviceMonth?p.monthKey===deposit.serviceMonth:p.monthId===month.id)&&matchesStatementCurrency(p.name,deposit.currency));
+   const eligible=local.map(p=>({propertyId:p.id,amountCents:outstanding.get(p.id)??0}))
     .filter(p=>positive(p.amountCents)&&p.amountCents<=remainingCents);
    const match=exactOwnerSplit(eligible,remainingCents);
-   allocations.push(...match.items);status=match.status;
+   if(match.items.length&&!agreesWithMemo(deposit,local,match.items))status='Check the properties and amounts in the bank memo.';
+   else{allocations.push(...match.items);status=match.status;}
    for(const allocation of allocations)outstanding.set(allocation.propertyId,0);
   }
   if(partial&&!duplicate)status=`Partially allocated receipt — ${status==='Ready'?'remaining balance ready':status.toLowerCase()}`;
