@@ -1,7 +1,7 @@
 import type {AssistantRequest,AssistantReply,BankMappingSample} from './assistant-types.ts';
 import type {ImportSheet} from './import.ts';
 import type {BankCurrency,Month} from './types.ts';
-import {AmbiguousBankColumnsError,bankMappingCurrency,bankSheetAccount,detectBankColumns,validateBankColumnMapping,type BankColumnMapping} from './bank-spreadsheet.ts';
+import {AmbiguousBankColumnsError,bankMappingCurrency,bankSheetAccount,bankSheetDebitsOnly,detectBankColumns,validateBankColumnMapping,type BankColumnMapping} from './bank-spreadsheet.ts';
 
 export type BankMappingAssistant=(request:AssistantRequest,onProgress?:(label:string)=>void)=>Promise<AssistantReply>;
 export interface PreparedBankSheet {
@@ -14,6 +14,7 @@ export interface PreparedBankSheet {
  note:string;
  issue?:string;
  excluded?:boolean;
+ debitsOnly?:boolean;
 }
 export {validateBankColumnMapping as validateBankMapping,validateBankColumnMapping as validateManualBankMapping};
 
@@ -47,5 +48,5 @@ export async function prepareBankSheet(sheet:ImportSheet,source:string,month:Mon
  const account=mapping.account===undefined?metadata.account:'';
  const issue=metadata.found&&!metadata.account?'The worksheet has conflicting or unreadable source account numbers.':undefined;
  if(account.length>=4)note+=` Account ending in ${account.slice(-4)} came from the file header.`;
- return {source,sheet,mapping,account,currency:bankMappingCurrency(sheet,mapping),method,note,issue};
+ return {source,sheet,mapping,account,currency:bankMappingCurrency(sheet,mapping),method,note,issue,debitsOnly:bankSheetDebitsOnly(sheet,mapping)};
 }

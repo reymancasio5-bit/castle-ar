@@ -124,6 +124,72 @@ test('a currency in the filename does not establish the account currency', () =>
  assert.equal(deposits[0].currency,undefined);
 });
 
+const digitalChoice = rbcHeader + [
+ 'Account Summary for this Period',
+ 'TM',
+ 'RBC Digital Choice Business account package',
+ 'Royal Bank of Canada',
+ 'Total deposits & credits (2) + 1,010.25',
+ 'Account Activity Details',
+ 'Date Description Cheques & Debits ($) Deposits & Credits ($) Balance ($)',
+ '03 Oct AIRBNB PAYMENTS 000000012345678\t\t1,000.00\t',
+ '04 Oct Online Banking foreign exchange',
+ '3WW001234567890\t\t10.25\t3,000.00',
+].join('\n');
+const everydayChecking = wellsHeader + [
+ 'Statement period activity summary',
+ 'Deposits/Additions 1,010.25 South Carolina account terms and conditions apply',
+ 'Routing Number (RTN): 000000000',
+ 'Transaction history',
+ '10/5 Airbnb 4977 Airbnb Oct 02 M-aBcD123eFgHiJ\t\t1,000.00\t',
+ '10/6 Remote Online Deposit\t\t10.25\t3,000.00',
+ 'Totals $1,010.25 $0.00',
+].join('\n');
+
+test('domestic product and account-summary details identify currency without relying on a bare dollar sign',()=>{
+ for(const [statement,currency,marker] of [
+  [digitalChoice,'CAD','RBC Digital Choice Business account package'],
+  [everydayChecking,'USD','Routing Number (RTN): 000000000'],
+ ] as const){
+  const {deposits,excluded}=parseStatement(statement);
+  assert.equal(deposits[0].currency,currency);
+  assert.equal(excluded?.[0].currency,currency);
+  assert.equal(parseStatement(statement.replace(marker,'')).deposits[0].currency,undefined);
+  assert.throws(()=>parseStatement(statement+'\nAccount Currency: '+(currency==='CAD'?'USD':'CAD')),/conflicting account currencies/i);
+  assert.throws(()=>parseStatement(statement+'\nCurrency: EUR'),/currency/i);
+ }
+ assert.throws(()=>parseStatement(digitalChoice.replace('Credits ($)','Credits (US$)')),/conflicting account currencies/i);
+ assert.throws(()=>parseStatement(digitalChoice.replace('Credits ($)','Credits (EUR)')),/currency/i);
+});
+
+test('RBC foreign exchange remains an excluded non-owner credit with the complete description',()=>{
+ const {deposits,excluded}=parseStatement(digitalChoice);
+ assert.equal(deposits.length,1);
+ assert.equal(excluded?.length,1);
+ assert.equal(excluded?.[0].description,'Online Banking foreign exchange\n3WW001234567890');
+ assert.equal(excluded?.[0].amountCents,1025);
+ assert.equal(!!excluded?.[0].reviewable,false);
+ assert.match(excluded?.[0].reason??'',/foreign exchange/i);
+});
+
+test('cancelled transfers and payroll deposits cannot be reclassified as incoming owner payments',()=>{
+ const {deposits,excluded}=parseStatement(rbcHeader+[
+  '03 Oct e-Transfer cancelled\t\t12.00\t1,050.00',
+  '04 Oct Payroll Deposit Employer\t\t13.00\t1,063.00',
+ ].join('\n'));
+ assert.deepEqual(deposits,[]);
+ assert.deepEqual(excluded?.map(r=>[r.amountCents,!!r.reviewable]),[[1200,false],[1300,false]]);
+});
+
+test('PDF control totals include excluded credits and detect incomplete or misaligned statements',()=>{
+ for(const statement of [digitalChoice,everydayChecking]){
+  assert.doesNotThrow(()=>parseStatement(statement));
+  assert.throws(()=>parseStatement(statement.replace('\t\t1,000.00','\t\t1,000.01')),/deposit total/i);
+  assert.throws(()=>parseStatement(statement.replace('\t\t10.25','\t10.25\t')),/deposit total/i);
+ }
+ assert.throws(()=>parseStatement(digitalChoice.replace('(2) +','(3) +')),/deposit count/i);
+});
+
 test('PDF positioning retains malformed and signed values in their original amount columns', () => {
  const item = (str:string,x:number,y:number,width = 0) => ({str,transform:[1,0,0,1,x,y],width});
  const extracted = statementPageText([

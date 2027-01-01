@@ -106,6 +106,7 @@ function checkStatementTargets(original:Snapshot, latest:Snapshot, deposits:Bank
     const fresh=after.get(deposit);
     if (!fresh?.target || !fresh.owner || fresh.issue || fresh.target.monthId!==match.target.monthId ||
         ownerKey(fresh.target.name)!==ownerKey(match.target.name) ||
+        JSON.stringify(fresh.split?.map(t=>ownerKey(t.name)))!==JSON.stringify(match.split?.map(t=>ownerKey(t.name))) ||
         (match.suggestion?.create ? !fresh.suggestion?.create : fresh.owner.id!==match.owner.id))
       throw new BankImportReviewRequired(latest);
   }

@@ -1,5 +1,5 @@
 import {parseWellsFargoStatement} from './wells-fargo.ts';
-import {appendPdfLine,isoBankDate,readPdfCredit,startPdfTransaction,statementDate,statementIdentity,statementLines,statementMonths,validBankDate,type PdfTransaction} from './bank-pdf-transactions.ts';
+import {appendPdfLine,isoBankDate,readPdfCredit,startPdfTransaction,statementDate,statementIdentity,statementLines,statementMonths,validBankDate,verifyStatementCredits,type PdfTransaction} from './bank-pdf-transactions.ts';
 import {payoutReference} from './bank-transaction-reference.ts';
 import {extractRbcOwnerReference,isRbcOwnerReference} from './rbc-reference.ts';
 export interface BankDeposit {
@@ -9,8 +9,11 @@ export interface BankDeposit {
  sourceDescription?: string;
  propertyReference?: string;
  serviceMonth?: string;
- /** Explicit allocation labels from a bank spreadsheet, distinct from a parsed memo. */
- statementTarget?: {property:string; month:string; issue?:string};
+ possibleStatements?:import('./monthly-statements.ts').MonthlyStatement[];
+ /** Structured file labels or independently checked monthly statement targets. */
+ statementTarget?: {property:string; month:string; issue?:string; airtable?:{
+  records:import('./monthly-statements.ts').MonthlyStatement[]; basis:string;
+ }};
  account: string;
  accountIdentity?: string;
  currency?: 'CAD' | 'USD';
@@ -48,7 +51,11 @@ const dayPattern = /^(\d{1,2})\s+([A-Za-z]{3})(?:\s+|$)/;
 const ownerPattern = /^e-Transfer\s*[-\u2013]\s*Autodeposit\b\s*/i;
 const airbnbPattern = /^(?:Account Payable Pmt\s+)?AIRBNB\s+PAYMENTS\b/i;
 const vrboPattern = /^(?:Misc(?:ellaneous)? Payment\s+)?VRBO\b/i;
-const outgoingPattern = /^(?:e-Transfer sent|Zelle to|Withdrawal)\b/i;
+const exchangePattern = /^Online Banking foreign exchange\b/i;
+export function isNonPaymentCredit(description:string):boolean {
+ const text=description.trim().replace(/\s+/g,' ');
+ return exchangePattern.test(text) || /^(?:e-Transfer (?:sent|cancel(?:led|ed)?)|Zelle to|Withdrawal|Payroll Deposit)\b/i.test(text);
+}
 const tableBoundary = /^(?:Business Account Statement|Account number\s*:|Account Activity Details|Date Description|(?:Opening|Closing) balance|Account Fees:|\d+\s+of\s+\d+$)/i;
 const payoutContinuation = /^(?:\d{10,}$|(?:Ref(?:erence)?\s*[:#]|TRN\*1\*)\s*[A-Za-z0-9-]+[\\]?$)/i;
 const transactionWords = /\b(?:credit|deposit|fee|interest|withdrawal|payment|balance|transfer|purchase|refund|adjustment|reversal)\b/i;
@@ -104,8 +111,10 @@ export function parseStatement(text: string, source = 'Pasted statement'): BankI
    } else {
     deposits.push({...base,platform,reference});
    }
+  } else if (exchangePattern.test(head)) {
+   excluded.push({...evidence,reason:'Online banking foreign exchange transfer.'});
   } else {
-   excluded.push({...evidence,reason:'Unsupported incoming transaction description.',reviewable:!!head && !payoutContinuation.test(head) && !outgoingPattern.test(head)});
+   excluded.push({...evidence,reason:'Unsupported incoming transaction description.',reviewable:!!head && !payoutContinuation.test(head) && !isNonPaymentCredit(head)});
   }
  };
 
@@ -134,7 +143,8 @@ export function parseStatement(text: string, source = 'Pasted statement'): BankI
    (/^Ref(?:erence)?\s*[:#]/i.test(description) && !!extractRbcOwnerReference(description).reference) ||
    (!head.replace(ownerPattern,'').trim() && !transactionWords.test(description))
   );
-  const amountContinued = pending && !pending.credit && !pending.debit && payoutContinuation.test(description);
+  const exchangeContinued = exchangePattern.test(head) && /^3WW\d{8,}$/i.test(description);
+  const amountContinued = pending && !pending.credit && !pending.debit && (payoutContinuation.test(description) || exchangeContinued);
   const payoutContinued = (airbnbPattern.test(head) || vrboPattern.test(head)) && payoutContinuation.test(description);
   const newRecognized = ownerPattern.test(description) || airbnbPattern.test(description) || vrboPattern.test(description);
   const continuation = !newRecognized && (ownerContinued || payoutContinued || amountContinued || !description);
@@ -148,6 +158,7 @@ export function parseStatement(text: string, source = 'Pasted statement'): BankI
   }
  }
  flush();
+ verifyStatementCredits(text,deposits,excluded);
  return {deposits,warnings:[],excluded};
 }
 

@@ -86,7 +86,7 @@ function workflow(maintenance) {
   function http(label, position, props, auth = 'googleSheetsOAuth2Api') {
     node(label, 'httpRequest', 4.2, position, {
       authentication: 'predefinedCredentialType', nodeCredentialType: auth,
-      ...props, options: { timeout: 55000, response: { response: { neverError: !maintenance, responseFormat: 'json' } } }
+      ...props, options: { timeout: 55000, response: { response: { neverError: !maintenance, responseFormat: 'json' } }, ...props.options }
     }, maintenance ? {} : { onError: 'continueRegularOutput' });
   }
   function connect(from, ...outputs) {
@@ -124,7 +124,7 @@ function workflow(maintenance) {
     }, { webhookId: id(name + '-webhook') });
     code('Castle Settings', [-300,0], read('lib/settings.js').replace('__CASTLE_SHEET_ID__', spreadsheetId));
     node('Route', 'switch', 3.2, [0,0], {
-      mode: 'expression', numberOutputs: 4, output: "={{ ['read','write','ask','respond'].indexOf($json.route) }}"
+      mode: 'expression', numberOutputs: 5, output: "={{ ['read','write','ask','respond','statements'].indexOf($json.route) }}"
     });
     http('Read Workbook', [300,-280], sheetsRead(false));
     code('Castle Engine', [900,-280], [rules(), read('lib/journal.js'), read('lib/engine.js')].join('\n'));
@@ -135,13 +135,30 @@ function workflow(maintenance) {
     code('Collect Replies', [900,190],
       "const responses = Array.from({length: $runIndex + 1}, (_, index) => $('Ask OpenAI').first(0, index).json);\n" +
       'return [{json: {responses}}];');
+    http('Read Monthly Statements', [300,650], {
+      method: 'GET', url: '={{ $json.statementUrl }}',
+      options: {
+        redirect: { redirect: { followRedirects: false } },
+        response: { response: { neverError: true, responseFormat: 'json', fullResponse: true } },
+        pagination: { pagination: {
+          paginationMode: 'responseContainsNextURL',
+          nextURL: "={{ $('Castle Settings').first(0, 0).json.statementUrl + ($response?.body?.offset ? '&offset=' + encodeURIComponent($response.body.offset) : '') }}",
+          paginationCompleteWhen: 'other',
+          completeExpression: '={{ $response.statusCode !== 200 || !$response.body?.offset }}',
+          requestInterval: 250, limitPagesFetched: true, maxRequests: 100
+        } }
+      }
+    }, 'airtableTokenApi');
+    code('Prepare Monthly Statements', [900,650], read('lib/monthly-statements.js'));
     node('Reply To App', 'respondToWebhook', 1.4, [300,430], {
       respondWith: 'json', responseBody: '={{ $json.reply }}',
       options: {responseHeaders: {entries: [{name: 'Cache-Control', value: 'no-store'}]}}
     });
     connect('Castle Webhook', 'Castle Settings');
     connect('Castle Settings', 'Route');
-    connect('Route', 'Read Workbook', 'Commit Batch', 'Ask OpenAI', 'Reply To App');
+    connect('Route', 'Read Workbook', 'Commit Batch', 'Ask OpenAI', 'Reply To App', 'Read Monthly Statements');
+    connect('Read Monthly Statements', 'Prepare Monthly Statements');
+    connect('Prepare Monthly Statements', 'Reply To App');
     connect('Read Workbook', 'Castle Engine');
     connect('Castle Engine', 'Route');
     connect('Commit Batch', 'Check Commit');

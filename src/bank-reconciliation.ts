@@ -5,7 +5,7 @@ import {payoutAccount,receiptKey,sameBankReference,snapshotAccountDirectory,vali
 export type ReconcileChange=Extract<Change,{kind:'reconcileBank'}>;
 type Payout={property:string;payment:Payment;monthId:string;monthLabel:string};
 type Candidate={id:string;label:string;payments:Payout[]};
-interface Options { receipts?:BankReceipt[]; months?:Month[]; selections?:Record<string,string>; ownerTransfers?:OwnerTransfer[] }
+interface Options { receipts?:BankReceipt[]; months?:Month[]; selections?:Record<string,string>; ownerTransfers?:OwnerTransfer[]; selectedMonthOnly?:boolean }
 type ReviewRow={deposit:BankDeposit;selectablePayments:Payout[];payments:Payout[];status:string;selectionKey:string;candidates:Candidate[]};
 const allocationKey=(a:Omit<ReceiptAllocation,'amountCents'>)=>JSON.stringify([a.monthId,a.propertyName.trim().toLowerCase(),a.bundleOnly,a.paymentIndex]);
 const evidenceKey=(date:string,amount:number,platform:string,currency?:string)=>JSON.stringify([date,amount,platform,currency]);
@@ -98,7 +98,9 @@ export function matchStatement(deposits:BankDeposit[],month:Month,options:Option
   row.candidates=choices.candidates;
   row.selectablePayments=choices.available;
   const selected=options.selections?.[key];
-  const choice=selected?manualGroup(selected,choices.byId):!competing&&row.candidates.length===1?row.candidates[0]:undefined;
+  const automatic=options.selectedMonthOnly?row.candidates.filter(c=>c.payments.every(p=>p.monthId===month.id)):row.candidates;
+  const choice=selected?manualGroup(selected,choices.byId):!competing&&automatic.length===1?automatic[0]:undefined;
+  if(!selected&&options.selectedMonthOnly&&!automatic.length&&row.candidates.length)return status('Choose manually. No payout group in the selected month.');
   if(!choice&&selected)return status('Choose a valid group of available payments');
   if(!choice)return status(row.candidates.length?'Choose a payout group':'Matched payments exceed the bundle');
   row.payments=choice.payments;

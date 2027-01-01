@@ -6,7 +6,7 @@ const validAccount = (value:string) => /^\d[\d -]*$/.test(value.trim()) && /^\d{
 
 export function bankDraftReady(draft:PreparedBankSheet){
  if(draft.excluded)return true;
- return !draft.issue&&!!draft.currency&&(draft.mapping.account!==undefined||validAccount(draft.account));
+ return !draft.issue&&(!!draft.debitsOnly||!!draft.currency&&(draft.mapping.account!==undefined||validAccount(draft.account)));
 }
 export type SourceDetails = {currency?:'CAD'|'USD';account?:string};
 export function BankSourceFields({source,needsAccount,needsCurrency,account='',currency,invalidAccount,onChange}:SourceDetails & {
@@ -52,12 +52,13 @@ export default function BankSpreadsheetMapping({drafts,onChange,onRetry,disabled
   const card=<fieldset key={index} disabled={disabled} className="bank-mapping-sheet"><legend>{draft.source} / {draft.sheet.name}</legend>
    <div className="bank-sheet-heading">
     <strong className="bank-sheet-state" data-state={draft.excluded?'excluded':ready?'ready':'attention'}>
-     <Status size={15} aria-hidden="true"/>{draft.excluded?'Excluded':draft.issue?'Check Worksheet':ready?'Ready':'Confirm Details'}
+     <Status size={15} aria-hidden="true"/>{draft.excluded?'Excluded':draft.issue?'Check Worksheet':draft.debitsOnly?'Debits Only':ready?'Ready':'Confirm Details'}
     </strong>
     <label className="bank-exclude-sheet"><input type="checkbox" checked={!!draft.excluded} onChange={e=>update(index,{excluded:e.target.checked})}/> Exclude This Worksheet</label>
    </div>
    {draft.excluded?null:draft.issue?
     <p role="alert" className="import-inline-error">{draft.issue} Retry, replace the file or exclude this worksheet.</p>:
+    draft.debitsOnly?<p className="bank-file-recognition">No incoming payments in this worksheet.</p>:
     <>
      <p className="bank-file-recognition">Deposits Only · {String(headings[draft.mapping.amount]?.value??'Amount')}{sourceCurrency?` · ${sourceCurrency}`:''}</p>
      <BankSourceFields source={draft.sheet.name} needsAccount={needsAccount} needsCurrency={!sourceCurrency} account={draft.account} currency={draft.currency} onChange={patch=>update(index,patch)}/>
@@ -81,7 +82,7 @@ export default function BankSpreadsheetMapping({drafts,onChange,onRetry,disabled
     </div>
    </details>
   </fieldset>;
-  return {card,automatic:!draft.issue&&!needsAccount&&!!sourceCurrency&&ready};
+  return {card,automatic:!draft.issue&&(draft.debitsOnly||!needsAccount&&!!sourceCurrency)&&ready};
  });
  const automatic=worksheets.filter(sheet=>sheet.automatic);
  return <section className="bank-mapping import-step-content" aria-labelledby="bank-preparation-title">

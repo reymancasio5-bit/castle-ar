@@ -2,6 +2,7 @@ import {compatibleAccountIdentity,sameBankReference,snapshotAccountDirectory,val
 import type {BankReceipt,Change,Month,OwnerChange,OwnerTransfer,PriorPeriodAllocation,PropertyOwner,Snapshot} from './types.ts';
 import type {BankDeposit} from './bank-statement.ts';
 import {balance,parseMoney} from './domain.ts';
+import {exactOwnerSplit} from './owner-split.ts';
 
 import {ownerBankNames, ownerKey, statementMatches} from './statement-target.ts';
 export {ownerBankNames, ownerKey} from './statement-target.ts';
@@ -157,24 +158,6 @@ export function applyOwnerChange(snapshot:Snapshot,c:OwnerChange,batch:Change[]=
  }
  if(existingIndex>=0)snapshot.ownerTransfers![existingIndex]=transfer;else(snapshot.ownerTransfers??=[]).push(transfer);
 }
-// Count distinct subsets (capped at two); never choose arbitrarily between exact matches.
-function exactOwnerSplit(candidates:{propertyId:string;amountCents:number}[],target:number){
- type Match={count:number;items:typeof candidates};
- const sums=new Map<number,Match>([[0,{count:1,items:[]}]]);
- if(!positive(target))return {status:'Needs manual allocation',items:[]};
- if(candidates.length>200)return {status:'Too many balances to compare automatically — allocate manually',items:[]};
- for(const candidate of candidates){
-  for(const [sum,match] of [...sums]){
-   const next=sum+candidate.amountCents;if(next>target)continue;
-   const existing=sums.get(next);
-   sums.set(next,{count:Math.min(2,(existing?.count??0)+match.count),items:existing?.items??[...match.items,candidate]});
-   // Bound work for large portfolios; incomplete searches must never suggest a match.
-   if(sums.size>50000)return {status:'Too many combinations to compare automatically — allocate manually',items:[]};
-  }
- }
- const match=sums.get(target);
- return match?.count===1?{status:'Ready',items:match.items}:{status:match?'Multiple exact combinations — allocate manually':'No exact balance combination — allocate manually',items:[]};
-}
 export function matchOwnerDeposits(deposits:BankDeposit[],month:Month,owners:PropertyOwner[],transfers:OwnerTransfer[],allocationMonths:Month[]=[month],receipts:BankReceipt[]=[]){
  const seen=new Set<string>();
  const directory=snapshotAccountDirectory({months:allocationMonths,bankReceipts:receipts,ownerTransfers:transfers},deposits);
@@ -199,7 +182,7 @@ export function matchOwnerDeposits(deposits:BankDeposit[],month:Month,owners:Pro
    const names=new Set(owner.propertyNames.map(ownerKey));
    propertiesByOwner.set(owner.id,allocationMonths.flatMap(m=>m.properties.filter(p=>!p.bundleOnly&&names.has(ownerKey(p.name))).map(p=>({...p,monthId:m.id,monthLabel:m.label,monthKey:m.month}))));
   }
-  const properties=structured?.suggestion && structured.target ? [structured.target] : owner?propertiesByOwner.get(owner.id)!:[];
+  const properties=structured?.suggestion && structured.target ? structured.split??[structured.target] : owner?propertiesByOwner.get(owner.id)!:[];
   const key=directory.key(deposit.account,deposit.accountIdentity,deposit.reference),suffixKey=transferKey(deposit.account,deposit.reference);
   const aliases=stored.get(suffixKey)?.filter(t=>sameBankReference(t,deposit))??[],previous=aliases[0];
   const ambiguous=directory.ambiguous(deposit.account,deposit.accountIdentity)||aliases.length>1||aliases.some(t=>directory.ambiguous(t.account,t.accountIdentity));
@@ -224,6 +207,22 @@ export function matchOwnerDeposits(deposits:BankDeposit[],month:Month,owners:Pro
   }
   else if(!owner)status=candidates.length?'Ambiguous owner name':'Unknown owner';
   else if(!owner.active)status='Inactive owner — manual review';
+  else if(structured?.target && deposit.statementTarget?.airtable){
+   const records=deposit.statementTarget.airtable.records;
+   const targets=structured.split??[structured.target];
+   const sum=records.reduce((total,r)=>total+r.payToCastleCents,0);
+   if(!validSourceAccount(deposit.account,deposit.accountIdentity)||!deposit.currency)status='Confirm the statement account and currency.';
+   else if(partial||sum!==remainingCents||targets.length!==records.length||
+      targets.some((p,i)=>p.monthId!==month.id||outstanding.get(p.id)!==records[i].payToCastleCents)){
+    status='The monthly statement and open balance differ. Review earlier payments.';
+   }else{
+    for(const target of targets){
+     allocations.push({propertyId:target.id,amountCents:outstanding.get(target.id)!});
+     outstanding.set(target.id,0);
+    }
+    status='Matched With Airtable';
+   }
+  }
   else if(structured?.target){
    const target=structured.target;
    const due=outstanding.get(target.id)??0;
@@ -254,7 +253,11 @@ export function matchOwnerDeposits(deposits:BankDeposit[],month:Month,owners:Pro
    for(const allocation of allocations)outstanding.set(allocation.propertyId,0);
   }
   if(partial&&!duplicate)status=`Partially allocated receipt — ${status==='Ready'?'remaining balance ready':status.toLowerCase()}`;
-  return {deposit,owner,properties,allocations,status,duplicate,remainingCents,previouslyAllocatedCents,existingTransferId,
-   target:structured?.target,suggestion:structured?.suggestion,recordedPaymentId};
+  const savedAllocations=previous&&!ambiguous&&!conflicts.has(key)?previous.allocations.map(a=>({
+   propertyName:a.propertyName,amountCents:a.amountCents,period:a.priorPeriod?priorPeriodLabel(a.priorPeriod):
+    allocationMonths.find(m=>m.id===(a.monthId??previous.monthId))?.label??'Previous Receipt'
+  })):undefined;
+  return {deposit,owner,properties,allocations,status,duplicate,remainingCents,previouslyAllocatedCents,existingTransferId,savedAllocations,
+   target:structured?.target,split:structured?.split,suggestion:structured?.suggestion,recordedPaymentId};
  });
 }

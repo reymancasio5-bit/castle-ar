@@ -72,18 +72,39 @@ export function DepositSearch({label, value, onChange, found, total, disabled}:{
 const payoutTotal=(payments:Payout[])=>payments.reduce((sum,item)=>sum+(item.payment.amountCents??0),0);
 const payoutRow=(paymentId:string)=>paymentId.split(':').at(-1);
 
+export function BankResultFilter({label,states,value,onChange,disabled}:{
+ label:string;states:string[];value:string;onChange:(value:string)=>void;disabled:boolean;
+}){
+ if(states.length<10&&!value)return null;
+ const counts=new Map<string,number>();
+ for(const status of states)counts.set(status,(counts.get(status)??0)+1);
+ if(value&&!counts.has(value))counts.set(value,0);
+ return <div className="bank-result-filter">
+  <label>{label}<select disabled={disabled} value={value} onChange={event=>onChange(event.target.value)}>
+   <option value="">All Results ({states.length})</option>
+   {[...counts].map(([status,count])=><option key={status} value={status}>{status} ({count})</option>)}
+  </select></label>
+  {value&&<small>Saving includes ready payments outside this filter.</small>}
+ </div>;
+}
+
 export function BankPlatformMatches({rows,receipts=[],selections,onSelect,disabled}:{
  rows:PlatformRow[]; receipts?:BankReceipt[]; selections:Record<string,string>;
  onSelect:(key:string,value:string)=>void; disabled:boolean;
 }){
  const [page,setPage]=useState(0),[query,setQuery]=useState('');
+ const [filter,setFilter]=useState('');
  if(!rows.length)return null;
  const matches=depositSearch(query);
- const filtered=rows.map((row,index)=>({row,index})).filter(({row})=>!query||
-  matches(row.deposit,row.selectablePayments.map(item=>item.property+' '+item.monthLabel).join(' ')));
+ const states=rows.map(row=>payoutSkipped(row,selections[row.selectionKey])?'Skipped':row.status==='Ready'?'Ready':
+  row.status.startsWith('No matching')?'No Matching Bundle':/already|duplicate|fully allocated/i.test(row.status)?'Already Recorded Or Repeated':'To Review');
+ const filtered=rows.map((row,index)=>({row,index})).filter(({row,index})=>(!filter||filter===states[index])&&(!query||
+  matches(row.deposit,row.selectablePayments.map(item=>item.property+' '+item.monthLabel).join(' '))));
  const current=Math.min(page,Math.max(0,Math.ceil(filtered.length/BANK_REVIEW_PAGE_SIZE)-1));
  return <section aria-labelledby="bank-platform-title">
   <div className="import-section-heading"><h3 id="bank-platform-title">Platform Deposits</h3><span>{rows.length} {rows.length===1?'Deposit':'Deposits'}</span></div>
+  <BankResultFilter label="Payout Results" states={states} value={filter} onChange={value=>{setFilter(value);setPage(0);}} disabled={disabled}/>
+  {filter==='No Matching Bundle'&&<p className="owner-help">Check that the platform payout report has been imported with its bundle amounts and bank details. A deposit alone does not identify the reservations it covers.</p>}
   <DepositSearch label="Search Platform Deposits" value={query} onChange={value=>{setQuery(value);setPage(0);}}
    found={filtered.length} total={rows.length} disabled={disabled}/>
   {filtered.length>0&&<div className="import-table-scroll bank-platform-scroll" role="region" aria-label="Platform Deposit Matches" tabIndex={0}>

@@ -1,5 +1,5 @@
 import type { ImportCell, ImportSheet } from './import.ts';
-import type { BankDeposit, BankImportExclusion } from './bank-statement.ts';
+import { isNonPaymentCredit, type BankDeposit, type BankImportExclusion } from './bank-statement.ts';
 import type { BankCurrency } from './types.ts';
 import {zelleMemo} from './wells-fargo.ts';
 import { parseMoney } from './domain.ts';
@@ -281,6 +281,21 @@ function readAmount(cell: ImportCell | undefined): {cents: number | null;issue?:
  }
 }
 
+// Some checking exports omit the account and currency even on a sheet
+// containing only withdrawals. Only a declared signed amount can prove this.
+export function bankSheetDebitsOnly(sheet:ImportSheet,mapping:BankColumnMapping):boolean {
+ const heading=header(sheet.rows[mapping.headerRow]?.[mapping.amount]);
+ if (mapping.debit!==undefined || !['amount','transaction amount','cad$','usd$'].includes(heading)) return false;
+ let found=false;
+ for(const row of sheet.rows.slice(mapping.headerRow+1)){
+  if(blank(row))continue;
+  const amount=readAmount(row[mapping.amount]);
+  if(row.some(unsafe)||amount.cents===null||amount.cents>=0)return false;
+  found=true;
+ }
+ return found;
+}
+
 type AmountCurrency = BankCurrency | 'unsupported' | 'conflicting';
 
 function currencyLabel(value: string): Exclude<AmountCurrency,'conflicting'> | undefined {
@@ -340,10 +355,14 @@ export function parseBankSpreadsheet(sheets: ImportSheet[], source: string, opti
     throw new Error(`${location}: The entered bank account conflicts with the account on the worksheet.`);
    }
    worksheetAccount = metadata.account.length > 4 ? metadata.account : entered || metadata.account;
-   if (!worksheetAccount) throw new Error(`${location}: Enter the bank account number for this worksheet.`);
   }
 
   recognized = true;
+  if (bankSheetDebitsOnly(sheet,mapping)) {
+   warnings.push(`${location}: This worksheet contains only debits. No payments to import.`);
+   continue;
+  }
+  if (mapping.account === undefined && !worksheetAccount) throw new Error(`${location}: Enter the bank account number for this worksheet.`);
   for (let r = headerRow + 1; r < sheet.rows.length; r++) {
    const row = sheet.rows[r];
    if (blank(row)) continue;
@@ -409,8 +428,10 @@ export function parseBankSpreadsheet(sheets: ImportSheet[], source: string, opti
     } else if (zelle) {
      const match = classifiedText.match(/^ZELLE\s+FROM\s+(.+?)\s+ON\s+\d{1,2}\/\d{1,2}\s+REF\s*#\s*([A-Za-z0-9]+)(?:\s+(.*))?$/i);
      if (!match) throw new Error('Incoming Zelle payment has an unreadable sender or reference.');
-     const memo = zelleMemo(match[3] ?? '',date);
+     const memo = zelleMemo(match[3] ?? '',date,match[1].trim());
      deposits.push({...evidence,kind:'owner',ownerName:match[1].trim(),reference:checkedReference(explicitReference,match[2]),description:memo.description || undefined,sourceDescription:description,...(memo.propertyReference ? {propertyReference:memo.propertyReference} : {}),...(memo.serviceMonth ? {serviceMonth:memo.serviceMonth} : {})});
+    } else if (isNonPaymentCredit(classifiedText)) {
+     excluded.push({...details,amountCents,reason:'Transfer cancellations, currency exchanges and payroll credits are excluded from owner payments.'});
     } else {
      excluded.push({...details,amountCents,reason:'This credit does not match a supported bank payment description.',reviewable:Boolean(accountIdentity && currency)});
     }

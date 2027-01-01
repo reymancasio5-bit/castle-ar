@@ -35,6 +35,25 @@ test('real memo formats resolve September without interpreting years as street a
   assert.equal(row.description,memo);assert.equal(row.amountCents,33025);
  }
 });
+test('joined streets and repeated sender names leave an exact address while preserving the original memo',()=>{
+ for(const [memo,property] of [
+   ['1234SPEEDWAY','1234 SPEEDWAY'],
+   ['540 Lawn Court Jane Doe','540 Lawn Court'],
+   ['540 Lawn Court Unit 2 Jane Doe','540 Lawn Court Unit 2'],
+   ['540 Lawn Court Unit 2','540 Lawn Court Unit 2'],
+   ['540 Lawn Court Other Household','540 Lawn Court Other Household'],
+   ['1351 1352 SPEED WAY NOVEMBER 2026 PAY MENT',undefined],
+   ['100 AND 4900 LAST RESERVATION MANAGEMENT F',undefined],
+   ['Jane 1301 Sep 26 $ 10.00 1303 Sep $ 20.00',undefined],
+   ['Management Service Fee for 10/25/2026',undefined],
+   ['101 Oct',undefined],
+   ['105612',undefined],
+ ] as const){
+  const row=parseStatement(header+'10/5 Zelle From DOE JANE on 10/05 Ref # TEST123 '+memo+'\t\t30.00\t900.00').deposits[0];
+  assert.equal(row.description,memo);
+  assert.equal(row.propertyReference,property,memo);
+ }
+});
 test('Wells Fargo columns preserve credits and exclude Zelle To and debit amounts',()=>{
  const text=statementPageText([item('Deposits/',403,700),item('Withdrawals/',458,700),item('Ending daily',525,700),item('Date',62,690),item('Description',150,690),item('Additions',403,690),item('Subtractions',462,690),item('balance',540,690),item('10/5',62,680),item('Zelle From Sample Owner on 10/05 Ref # ABC123 09/2026',150,680),item('330.25',411,680),{...item('104,344.88',528,680),width:36},item('Service Fee for Unit 1400 Speedway',150,670),item('10/6',62,660),item('Zelle To Someone on 10/06 Ref # OUT123',150,660),item('50.00',480,660),item('850.00',540,660)]);
  const result=parseStatement(header+text);assert.equal(result.deposits.length,1);

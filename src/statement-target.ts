@@ -18,20 +18,54 @@ const address = (value:string) => ownerKey(value).normalize('NFKC')
   .replace(/[a-z]+/g,word=>Object.hasOwn(streetWords,word)?streetWords[word]:word)
   .replace(/\s+/g,' ').trim();
 const includesName = (names:string[],value:string) => names.some(name=>ownerKey(name)===ownerKey(value));
+export const statementAddress=(value:string)=>address(value).replace(area,'');
+export function sameStatementProperty(left:string,right:string){
+ const a=address(left),b=address(right);
+ return !!a&&!!b&&(a===b||a.replace(area,'')===b||a===b.replace(area,''));
+}
 
 export type StatementProperty = Property & {monthId:string;monthLabel:string;monthKey:string};
 export type OwnerSuggestion = {profile:PropertyOwner;create:boolean;alias:boolean;assign:boolean};
 export type StatementMatch = {
   target?:StatementProperty;
+  split?:StatementProperty[];
   owner?:PropertyOwner;
   suggestion?:OwnerSuggestion;
   recordedPaymentId?:string;
   issue?:string;
 };
 
-// This path is exclusively for explicit property/month fields. Never infer ownership
-// from a matching dollar amount, a free-text memo, or a similar-sounding sender.
+// Expand a verified multi-property receipt only for the owner/profile checks.
+// It still has a single bank reference, a single transfer and one atomic save.
 export function statementMatches(deposits: BankDeposit[], months: Month[], owners: PropertyOwner[]) {
+  const parts=new Map<BankDeposit,BankDeposit[]>();
+  const expanded=deposits.flatMap(deposit=>{
+    const records=deposit.statementTarget?.airtable?.records;
+    if(!records || records.length<2)return [deposit];
+    const rows=records.map(record=>({...deposit,propertyReference:record.property,amountCents:record.payToCastleCents}));
+    parts.set(deposit,rows);
+    return rows;
+  });
+  const matches=individualMatches(expanded,months,owners);
+  for(const [deposit,rows] of parts){
+    const group=rows.map(row=>matches.get(row)!);
+    for(const row of rows)matches.delete(row);
+    const first=group[0];
+    if(group.some(m=>!m.target||!m.owner||m.issue||m.recordedPaymentId||m.owner.id!==first.owner?.id) ||
+       new Set(group.map(m=>m.target?.id)).size!==rows.length){
+      matches.set(deposit,{issue:'Review the split. A property is missing, already paid or linked to a different owner.'});
+      continue;
+    }
+    const split=group.map(m=>m.target!);
+    const profile=group.reduce<PropertyOwner|undefined>((prior,m)=>mergeOwnerSuggestion(prior,m.owner!),undefined)!;
+    const proposal=group.find(m=>m.suggestion)?.suggestion;
+    matches.set(deposit,{target:first.target,split,owner:profile,
+      suggestion:proposal&&{...proposal,profile,assign:group.some(m=>m.suggestion?.assign)}});
+  }
+  return matches;
+}
+
+function individualMatches(deposits: BankDeposit[], months: Month[], owners: PropertyOwner[]) {
   const results=new Map<BankDeposit,StatementMatch>();
   if(!deposits.some(d=>d.kind==='owner' && d.statementTarget))return results;
   const properties=months.flatMap(m=>m.properties.filter(p=>!p.bundleOnly).map(p=>({

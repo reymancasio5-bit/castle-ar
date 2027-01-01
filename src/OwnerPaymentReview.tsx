@@ -8,7 +8,7 @@ import type {Property, PropertyOwner} from './types';
 import {balance, money, netBalance, overpaid} from './domain';
 import {reviewSearch} from './bank-review-search';
 import './property-owners.css';
-export type OwnerReviewRow={deposit:BankDeposit;target?:StatementProperty;suggestion?:OwnerSuggestion;recordedPaymentId?:string;owner?:PropertyOwner;properties:(Property & {monthId?:string;monthLabel?:string})[];allocations:{propertyId:string;amountCents:number}[];status:string;duplicate:boolean;remainingCents?:number;previouslyAllocatedCents?:number;existingTransferId?:string};
+export type OwnerReviewRow={deposit:BankDeposit;target?:StatementProperty;suggestion?:OwnerSuggestion;recordedPaymentId?:string;owner?:PropertyOwner;properties:(Property & {monthId?:string;monthLabel?:string})[];allocations:{propertyId:string;amountCents:number}[];status:string;duplicate:boolean;remainingCents?:number;previouslyAllocatedCents?:number;existingTransferId?:string;savedAllocations?:{propertyName:string;period:string;amountCents:number}[]};
 export function allocationDraft(row:OwnerReviewRow):Record<string,string>{return Object.fromEntries(row.allocations.map(a=>[a.propertyId,(a.amountCents/100).toFixed(2)]));}
 export function parseAllocations(values:Record<string,string>){
  return Object.entries(values)
@@ -74,6 +74,8 @@ interface OwnerPaymentReviewProps {
  transactionNote?:string;
  onChange:(values:Record<string,string>)=>void;
  onSkip:(skip:boolean)=>void;
+ onConfirmSender?:()=>void;
+ onUndoSender?:()=>void;
  onEditDeposit?:(edit:{ownerName:string;reference:string})=>void;
  statementNames?:string[];
  referenceEditable?:boolean;
@@ -83,7 +85,7 @@ interface OwnerPaymentReviewProps {
  firstMonth?:string;
 }
 export default function OwnerPaymentReview({
- row,values,skipped,disabled,error,balancePreview,openBalances,transactionNote,onChange,onSkip,onEditDeposit,
+ row,values,skipped,disabled,error,balancePreview,openBalances,transactionNote,onChange,onSkip,onEditDeposit,onConfirmSender,onUndoSender,
  statementNames=[],referenceEditable=false,nameEditable=true,priorPeriods=[],onPriorPeriodsChange,firstMonth,
 }:OwnerPaymentReviewProps){
  const [editing,setEditing]=useState(false);
@@ -104,6 +106,7 @@ export default function OwnerPaymentReview({
  const simpleMatch=assignedToTarget && unallocated===0 && !priorPeriods.length &&
   Object.values(values).filter(value=>value.trim()).length===1;
  const compact=simpleMatch && !editing;
+ const monthly=row.deposit.statementTarget?.airtable;
  const matches=reviewSearch(query);
  const visibleProperties=row.properties.filter(property=>values[property.id]?.trim()||
   matches(property.name,property.monthLabel,money(balance(property))));
@@ -119,16 +122,30 @@ export default function OwnerPaymentReview({
   </div> : row.deposit.statementTarget ? <div className="owner-target-match" data-review={skipped||!!error}>
    <strong>{!skipped&&transactionNote && <CheckCircle2 size={16}/>}
     {row.duplicate?row.status:skipped&&row.allocations.length?'Skipped':transactionNote&&!skipped?
-     (assignedToTarget?'Matched By Property And Month':'Ready To Apply'):row.status}
+     (assignedToTarget?(monthly?'Matched With Airtable':'Matched By Property And Month'):'Ready To Apply'):row.status}
    </strong>
-   <p>{row.target?.name||row.deposit.statementTarget.property||'Property Missing'} · {row.target?.monthLabel||row.deposit.statementTarget.month||'Reporting Month Missing'}</p>
+   {monthly?<><p>{monthly.basis} · {row.deposit.statementTarget.month}</p>
+    {monthly.records.map(record=><p key={record.id}>
+     {record.property} · {money(record.payToCastleCents)}{record.owner&&<> · {record.owner}</>}
+     {record.paymentStatus&&<> · {record.paymentStatus} in Airtable</>}{record.paymentDate&&<> · {record.paymentDate.slice(0,10)}</>}
+    </p>)}</>:<p>{row.target?.name||row.deposit.statementTarget.property||row.deposit.ownerName||'Property Missing'} · {row.target?.monthLabel||row.deposit.statementTarget.month||'Reporting Month Missing'}</p>}
    {compact && row.target && <p className="owner-target-balance">
     <span>Apply Now <b>{money(total)}</b></span>
     <span>After Import <b>{remainingBalance(row.target,values[row.target.id],balancePreview)}</b></span>
    </p>}
    {row.owner&&!row.suggestion&&assignedToTarget&&row.owner.name!==row.deposit.ownerName&&<p>Owner · {row.owner.name}</p>}
    {row.suggestion&&!skipped&&<p>{row.suggestion.create?'Proposed New Owner':'Proposed Owner Link'}{row.suggestion.profile.name!==row.deposit.ownerName&&<> · {row.suggestion.profile.name}</>}</p>}
+   {onUndoSender&&<button type="button" className="button secondary compact" disabled={disabled} onClick={onUndoSender}>Undo Sender Confirmation</button>}
+   {!row.duplicate&&row.deposit.possibleStatements&&onConfirmSender&&<>
+    <p>The amount matches Airtable. Verify that {row.deposit.ownerName} paid for {row.deposit.possibleStatements[0].owner||'this property'} before using this suggestion.</p>
+    {row.deposit.possibleStatements.map(r=><p key={r.id}>{r.property} · {money(r.payToCastleCents)}</p>)}
+    <button type="button" className="button secondary compact" disabled={disabled} onClick={onConfirmSender}>Confirm Sender And Match</button>
+   </>}
   </div> : <p className="owner-help">{skipped?`Skipped · ${row.status}`:transactionNote?'Ready To Apply':row.status}</p>}
+  {!!row.savedAllocations?.length&&<div className="owner-target-match recorded">
+   <strong>Previously Applied</strong>
+   {row.savedAllocations.map((a,i)=><p key={i}>{a.propertyName} · {a.period} · {money(a.amountCents)}</p>)}
+  </div>}
   <details className="bank-memo">
    <summary>Statement Details{row.deposit.sourceRow?' · Row '+row.deposit.sourceRow:''}</summary>
    <p>{row.deposit.source}{row.deposit.sheet&&' / '+row.deposit.sheet}</p>

@@ -32,7 +32,7 @@
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// Change these server settings when connecting another workbook.\nconst config = {\n  spreadsheetId: '1EGS6cj8WKfUlH8ayk5cXaB9KW53xu7vEbl4oboAJxPY',\n  model: 'gpt-4.1-mini',\n  dailyLimit: 40\n};\n\nfunction parseRequest(incoming) {\n  const payload = incoming?.payload ?? incoming;\n  const body = typeof payload === 'string' ? JSON.parse(payload) : payload;\n  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error();\n  const limit = body.operation === 'assistant' ? 3000000 : 200000;\n  if ((typeof payload === 'string' ? payload : JSON.stringify(body)).length > limit) throw new Error();\n  if (body.action === 'read' && Object.keys(body).length === 1) return body;\n  if (typeof body.requestId !== 'string' || !/^[a-zA-Z0-9_-]{8,100}$/.test(body.requestId)) throw new Error();\n  if (body.action === 'status' && Object.keys(body).length === 2) return body;\n  if (body.action !== undefined || (body.operation !== undefined && body.operation !== 'assistant')) throw new Error();\n  return body;\n}\ntry {\n  const request = parseRequest($input.first().json.body);\n  return [{ json: { route: 'read', ...config, request } }];\n} catch {\n  return [{ json: { route: 'respond', reply: { ok: false, error: { code: 'BAD_REQUEST',\n    message: 'Invalid or oversized Castle request. Check the request ID and payload.' } } } }];\n}\n"
+        "jsCode": "// Change these server settings when connecting another workbook.\nconst config = {\n  spreadsheetId: '1EGS6cj8WKfUlH8ayk5cXaB9KW53xu7vEbl4oboAJxPY',\n  model: 'gpt-4.1-mini',\n  dailyLimit: 40\n};\n\nfunction parseRequest(incoming) {\n  const payload = incoming?.payload ?? incoming;\n  const body = typeof payload === 'string' ? JSON.parse(payload) : payload;\n  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error();\n  const limit = body.operation === 'assistant' ? 3000000 : 200000;\n  if ((typeof payload === 'string' ? payload : JSON.stringify(body)).length > limit) throw new Error();\n  if (body.action === 'read' && Object.keys(body).length === 1) return body;\n  if (body.action === 'monthlyStatements' && Object.keys(body).length === 2 &&\n      typeof body.month === 'string' && /^\\d{4}-(0[1-9]|1[0-2])$/.test(body.month)) return body;\n  if (typeof body.requestId !== 'string' || !/^[a-zA-Z0-9_-]{8,100}$/.test(body.requestId)) throw new Error();\n  if (body.action === 'status' && Object.keys(body).length === 2) return body;\n  if (body.action !== undefined || (body.operation !== undefined && body.operation !== 'assistant')) throw new Error();\n  return body;\n}\n\n// Only the reporting period comes from the app. Preserve repeated fields[]\n// parameters on HTTP Request 4.2 by encoding the complete URL here.\nfunction statementUrl(month) {\n  const names = ['January', 'February', 'March', 'April', 'May', 'June',\n    'July', 'August', 'September', 'October', 'November', 'December'];\n  const label = names[Number(month.slice(5)) - 1] + ' ' + month.slice(0, 4);\n  const fields = ['Listing Internal Name (from Listing Name)', 'Owner Preferred Name (from Owner Name)',\n    'Pay to Castle', 'Pay to Landlord', 'Payment Status', 'Payment Date'];\n  // Coerce the linked record to the Billing Month display text before equality.\n  const formula = '({Billing Month}&\"\")=\"' + label + '\"';\n  return 'https://api.airtable.com/v0/app0LLFblXol4l0vL/tblvjsIg5osOzmUkI?pageSize=100' +\n    '&filterByFormula=' + encodeURIComponent(formula) +\n    fields.map(field => '&fields%5B%5D=' + encodeURIComponent(field)).join('');\n}\ntry {\n  const request = parseRequest($input.first().json.body);\n  if (request.action === 'monthlyStatements') {\n    return [{ json: { route: 'statements', request, statementUrl: statementUrl(request.month) } }];\n  }\n  return [{ json: { route: 'read', ...config, request } }];\n} catch {\n  return [{ json: { route: 'respond', reply: { ok: false, error: { code: 'BAD_REQUEST',\n    message: 'Invalid or oversized Castle request. Check the request ID and payload.' } } } }];\n}\n"
       }
     },
     {
@@ -46,8 +46,8 @@
       ],
       "parameters": {
         "mode": "expression",
-        "numberOutputs": 4,
-        "output": "={{ ['read','write','ask','respond'].indexOf($json.route) }}"
+        "numberOutputs": 5,
+        "output": "={{ ['read','write','ask','respond','statements'].indexOf($json.route) }}"
       }
     },
     {
@@ -185,6 +185,63 @@
       }
     },
     {
+      "id": "b1c24804-3c65-4fcb-8a0d-882ae9be7b52",
+      "name": "Read Monthly Statements",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        300,
+        650
+      ],
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableTokenApi",
+        "method": "GET",
+        "url": "={{ $json.statementUrl }}",
+        "options": {
+          "timeout": 55000,
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json",
+              "fullResponse": true
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "responseContainsNextURL",
+              "nextURL": "={{ $('Castle Settings').first(0, 0).json.statementUrl + ($response?.body?.offset ? '&offset=' + encodeURIComponent($response.body.offset) : '') }}",
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ $response.statusCode !== 200 || !$response.body?.offset }}",
+              "requestInterval": 250,
+              "limitPagesFetched": true,
+              "maxRequests": 100
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "396eba3c-035f-444a-88d2-cc75b23da1b0",
+      "name": "Prepare Monthly Statements",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        650
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// All pages must succeed. A partial result could make an ambiguous payment\n// appear unique. Keep provider errors and the original record fields private.\nfunction cents(value) {\n  if (value == null) return 0;\n  if (typeof value !== 'number') throw new Error();\n  const scaled = value * 100;\n  const amount = Math.round(scaled);\n  if (!Number.isSafeInteger(amount) || Math.abs(scaled - amount) > 1e-7) throw new Error();\n  return amount;\n}\n\nfunction text(value) {\n  if (value == null) return '';\n  if (typeof value !== 'string') throw new Error();\n  return value.trim();\n}\n\n// A lookup can be absent, a scalar or a list. Never choose a single listing\n// or sender from a record that actually links to multiple candidates.\nfunction lookup(value) {\n  if (!Array.isArray(value)) return text(value);\n  return value.length > 1 ? null : text(value[0]);\n}\n\ntry {\n  const { month } = $('Castle Settings').first(0, 0).json.request;\n  const pages = $input.all();\n  if (!pages.length) throw new Error();\n  const ids = new Set(), offsets = new Set(), statements = [];\n  for (const [index, item] of pages.entries()) {\n    const { statusCode, body } = item.json;\n    if (statusCode !== 200 || body?.error || !Array.isArray(body?.records)) throw new Error();\n    if (index === pages.length - 1) {\n      if (body.offset !== undefined) throw new Error();\n    } else {\n      if (typeof body.offset !== 'string' || !body.offset || offsets.has(body.offset)) throw new Error();\n      offsets.add(body.offset);\n    }\n    for (const { id, fields } of body.records) {\n      if (typeof id !== 'string' || !/^rec[A-Za-z0-9]+$/.test(id) || ids.has(id) ||\n          !fields || typeof fields !== 'object' || Array.isArray(fields)) throw new Error();\n      ids.add(id);\n      const property = lookup(fields['Listing Internal Name (from Listing Name)']);\n      const owner = lookup(fields['Owner Preferred Name (from Owner Name)']);\n      if (!property || owner === null) continue;\n      statements.push({\n        id, property, owner,\n        payToCastleCents: cents(fields['Pay to Castle']),\n        payToLandlordCents: cents(fields['Pay to Landlord']),\n        paymentStatus: text(fields['Payment Status']),\n        paymentDate: text(fields['Payment Date'])\n      });\n    }\n  }\n  return [{ json: { reply: { ok: true, month, statements } } }];\n} catch {\n  return [{ json: { reply: { ok: false, error: { code: 'AIRTABLE_UNAVAILABLE',\n    message: 'Could not verify all monthly statements. Check the Airtable connection and record fields.' } } } }];\n}\n"
+      }
+    },
+    {
       "id": "01f6a26e-d6ee-4092-803a-622fe1100887",
       "name": "Reply To App",
       "type": "n8n-nodes-base.respondToWebhook",
@@ -255,6 +312,35 @@
             "index": 0
           }
         ],
+        [
+          {
+            "node": "Reply To App",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read Monthly Statements",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Monthly Statements": {
+      "main": [
+        [
+          {
+            "node": "Prepare Monthly Statements",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Monthly Statements": {
+      "main": [
         [
           {
             "node": "Reply To App",

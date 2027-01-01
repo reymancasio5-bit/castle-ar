@@ -20,13 +20,26 @@ export interface PdfTransaction extends StatementLocation {
 }
 
 function statementCurrency(text: string): BankDeposit['currency'] {
- const code = '(CAD|USD|Canadian Dollars?|U\\.?S\\.? Dollars?)';
- const currencyLabels = new RegExp(`^\\s*(?:(?:Account )?Currency\\s*:\\s*${code}\\$?|.*\\bDeposits\\s*&\\s*Credits\\s*\\(\\s*${code}\\s*\\$?\\s*\\).*?)\\s*$`, 'i');
- const currencies = new Set(text.split(/\r?\n/).flatMap(line => {
-  const match = line.match(currencyLabels);
-  if (!match) return [];
-  return [/(?:^CAD$|Canadian)/i.test(match[1] ?? match[2]) ? 'CAD' as const : 'USD' as const];
- }));
+ const currencies = new Set<NonNullable<BankDeposit['currency']>>();
+ for(const line of text.split(/\r?\n/)){
+  const label=line.match(/^\s*(?:Account )?Currency\s*:\s*(.+)$/i)?.[1]
+   ?? line.match(/\bDeposits\s*&\s*Credits\s*\(\s*([^\d)]+)\)/i)?.[1];
+  const code=label?.trim();
+  if(!code||code==='$')continue;
+  if(/^(?:CAD|Canadian Dollars?)\s*\$?$|^CA?\$$/i.test(code))currencies.add('CAD');
+  else if(/^(?:USD|U\.?S\.? Dollars?)\s*\$?$|^US\$$/i.test(code))currencies.add('USD');
+  else throw new Error('The PDF account currency must be CAD or USD.');
+ }
+ // These domestic statements print just "$". Require their full product name
+ // and account summary markers before the transaction table. A bank name or
+ // transaction memo by itself does not identify an account currency.
+ const header = text.split(/^(?:Account Activity Details|Transaction history)\b/im,1)[0];
+ if (/^Account Summary for this Period\s*$/im.test(header) &&
+     /^RBC Digital Choice Business account package\s*$/im.test(header) &&
+     /^Royal Bank of Canada\s*$/im.test(header)) currencies.add('CAD');
+ if (/^Wells Fargo Everyday Checking\s*$/im.test(header) &&
+     /^Statement period activity summary\s*$/im.test(header) &&
+     /^Routing Number \(RTN\):[ \t]*\d{9}\s*$/im.test(header)) currencies.add('USD');
  if (currencies.size > 1) throw new Error('The PDF gives conflicting account currencies. Use a statement for one account and currency.');
  return [...currencies][0];
 }
@@ -79,6 +92,23 @@ function amountCents(value: string): number | null {
  const cents = Number(match[2].replace(/,/g,''))*100 + Number(match[3]);
  if (!Number.isSafeInteger(cents)) return null;
  return match[1] ? -cents : cents;
+}
+
+/** A missing page or misread column must not produce an apparently complete import. */
+export function verifyStatementCredits(text:string, deposits:BankDeposit[], excluded:BankImportExclusion[]) {
+ const credits=[...deposits,...excluded];
+ const total=credits.reduce((sum,row)=>sum+(row.amountCents??0),0);
+ for(const line of text.split(/\r?\n/)){
+  const rbc=line.match(/^\s*Total deposits & credits\s+\((\d+)\)\s*\+\s*(\S+)/i);
+  const wells=line.match(/^\s*Deposits\/Additions\s+(\$?[\d,.]+)(?=\s|$)/i);
+  if(!rbc&&!wells)continue;
+  if(amountCents(rbc?.[2]??wells![1])!==total||!Number.isSafeInteger(total)||credits.some(c=>c.amountCents===null)){
+   throw new Error('The PDF deposit total differs from the credits read, including excluded credits. Upload the complete statement or a bank transaction export.');
+  }
+  if(rbc&&Number(rbc[1])!==credits.length){
+   throw new Error('The PDF deposit count differs from the credits read. Upload the complete statement or a bank transaction export.');
+  }
+ }
 }
 
 type CreditEvidence = Omit<BankImportExclusion,'reason' | 'reviewable'>;

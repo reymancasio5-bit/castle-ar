@@ -7,6 +7,15 @@
 }
 .bank-statement-modal .bank-source-preview tbody th { position: static; }
 .bank-column-role { display: block; margin-top: 5px; font-size: 11px; color: #087568; }
+.bank-statement-modal .bank-result-filter {
+ display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin:8px 0; color:#41585a;
+}
+.bank-result-filter label {display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:13px; font-weight:600;}
+.bank-result-filter select {
+ max-width:100%; min-height:36px; padding:6px 28px 6px 10px; background-color:white;
+ border:1px solid #c9d7d7; border-radius:8px; font:inherit; color:#174d48;
+}
+.bank-result-filter small {font-size:12px;}
 .bank-statement-modal .bank-review-filter {
   display: flex;
   align-items: center;

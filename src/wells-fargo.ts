@@ -1,5 +1,5 @@
 import type {BankDeposit,BankImportExclusion,BankImportResult} from './bank-statement.ts';
-import {appendPdfLine,isoBankDate,readPdfCredit,startPdfTransaction,statementDate,statementIdentity,statementLines,statementMonths,validBankDate,type PdfTransaction} from './bank-pdf-transactions.ts';
+import {appendPdfLine,isoBankDate,readPdfCredit,startPdfTransaction,statementDate,statementIdentity,statementLines,statementMonths,validBankDate,verifyStatementCredits,type PdfTransaction} from './bank-pdf-transactions.ts';
 import {payoutReference,wellsAirbnbReference} from './bank-transaction-reference.ts';
 
 const zelleIncoming = /^Zelle\s+From\b/i;
@@ -54,7 +54,7 @@ export function parseWellsFargoStatement(text: string, source: string): BankImpo
     excluded.push({...evidence,reason:'The incoming Zelle payment has an unreadable sender or reference.'});
     return;
    }
-   const memo = zelleMemo(zelle[3] ?? '',date);
+   const memo = zelleMemo(zelle[3] ?? '',date,zelle[1]);
    deposits.push({...base,kind:'owner',ownerName:zelle[1].trim(),reference:zelle[2],...(memo.description ? memo : {})});
   } else if (platform) {
    const reference = platform === 'Airbnb' ? wellsAirbnbReference(sourceDescription) : payoutReference(sourceDescription);
@@ -86,20 +86,33 @@ export function parseWellsFargoStatement(text: string, source: string): BankImpo
   }
  }
  flush();
+ verifyStatementCredits(text,deposits,excluded);
  return {deposits,warnings:[],excluded};
 }
 
-export function zelleMemo(raw:string,date:string){
+export function zelleMemo(raw:string,date:string,sender=''){
   const description=raw.replace(/\\/g,' ').replace(/\s+/g,' ').trim();
   // Preserve the original memo, but separate joined words and remove month/year tokens
   // before looking for an address ("SEP.26 Extra" is not "26 Extra" street).
-  const memo=description.replace(/\bAirbnb(?=(?:January|February|March|April|May|June|July|August|September|October|November|December)\b)/i,'Airbnb ');
+  const memo=description.replace(/\bAirbnb(?=(?:January|February|March|April|May|June|July|August|September|October|November|December)\b)/i,'Airbnb ')
+    .replace(/\b\d{1,2}\/\d{1,2}\/20\d{2}\b/g,' ');
   const numericMonth=memo.match(/\b(0?[1-9]|1[0-2])\/(20\d{2})\b/);
   const namedMonth=memo.match(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?:[.\s]+(20\d{2}|\d{2})\b)?\b/i);
   const namedIndex=namedMonth?statementMonths.indexOf(namedMonth[1].slice(0,3).toLowerCase())+1:0;
   const namedYear=namedMonth?.[2]?Number(namedMonth[2].length===2?'20'+namedMonth[2]:namedMonth[2]):+date.slice(0,4)-(namedIndex>+date.slice(5,7)?1:0);
   const serviceMonth=numericMonth?`${numericMonth[2]}-${numericMonth[1].padStart(2,'0')}`:namedMonth?`${namedYear}-${String(namedIndex).padStart(2,'0')}`:undefined;
-  const addressMemo=memo.replace(numericMonth?.[0]??/^(?!)$/,' ').replace(namedMonth?.[0]??/^(?!)$/,' ');
-  const propertyReference=addressMemo.match(/\b(?:Unit\s+)?(\d+[A-Za-z]?\s+(?!(?:Management|Service|Fee|Airbnb|Cohost|Extra)\b)[A-Za-z][A-Za-z0-9 .'-]*?)(?=\s+(?:Service|Management|Fee)\b|$)/i)?.[1]?.trim();
+  let addressMemo=memo.replace(numericMonth?.[0]??/^(?!)$/,' ').replace(namedMonth?.[0]??/^(?!)$/,' ')
+    .replace(/\b(\d{2,6})(?=[A-Za-z]{3,}\b)/g,'$1 ').replace(/\s+/g,' ').trim();
+  // A sender can repeat their full name at the end of the memo in either order.
+  // Do not trim a unit or another person's name just because it follows a street.
+  const words=sender.trim().toLowerCase().split(/\s+/);
+  if(words.length>1){
+   const suffix=[words.join(' '),words.reverse().join(' ')].find(name=>addressMemo.toLowerCase().endsWith(' '+name));
+   if(suffix)addressMemo=addressMemo.slice(0,-suffix.length).trim();
+  }
+  // Several house numbers identify a possible split. Keep all hints in the
+  // original memo and avoid presenting the last address as a single target.
+  const multiple=/\b\d+[A-Za-z]?\s+(?:(?:and|&)\s+)?\d+[A-Za-z]?\b/i.test(addressMemo) || (addressMemo.match(/\$/g)?.length??0)>1;
+  const propertyReference=multiple?undefined:addressMemo.match(/\b(?:Unit\s+)?(\d+[A-Za-z]?\s+(?!(?:Management|Service|Fee|Airbnb|Cohost|Extra)\b)[A-Za-z][A-Za-z0-9 .'-]*?)(?=\s+(?:Service|Management|Fee)\b|$)/i)?.[1]?.trim();
  return {description,propertyReference,serviceMonth};
 }
